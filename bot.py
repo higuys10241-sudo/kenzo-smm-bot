@@ -1,144 +1,164 @@
-import telebot
-from telebot.types import ReplyKeyboardMarkup, KeyboardButton
+import asyncio
+import logging
+import os
+from aiohttp import web
+from telegram import (
+    InlineKeyboardButton,
+    InlineKeyboardMarkup,
+    KeyboardButton,
+    ReplyKeyboardMarkup,
+    Update,
+)
+from telegram.ext import (
+    Application,
+    CallbackQueryHandler,
+    CommandHandler,
+    ContextTypes,
+    MessageHandler,
+    filters,
+)
 
-TOKEN = "9119637695:AAHPWJ8G4_4iiuQ60Gslj1uJeF82QzwxU0c"
-bot = telebot.TeleBot(TOKEN)
+logging.basicConfig(
+    format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
+    level=logging.INFO,
+)
+logger = logging.getLogger(__name__)
 
-# 1. Asosiy menyu
-def main_menu():
-    markup = ReplyKeyboardMarkup(resize_keyboard=True)
-    markup.add(KeyboardButton("🛒 Xizmatlar"), KeyboardButton("📞 Nomer olish"))
-    markup.add(KeyboardButton("📦 Buyurtmalarim"), KeyboardButton("💰 Pul ishlash"))
-    markup.add(KeyboardButton("💳 Mening hisobim"), KeyboardButton("💵 Hisob to'ldirish"))
-    markup.add(KeyboardButton("📩 Murojaat"), KeyboardButton("🤝 Hamkorlik"))
-    return markup
+TOKEN = os.environ["BOT_TOKEN"]
+ADMIN_ID = int(os.environ.get("ADMIN_ID", "0"))
+PORT = int(os.environ.get("PORT", "10000"))
 
-# 2. Xizmatlar menyusi
-def services_menu():
-    markup = ReplyKeyboardMarkup(resize_keyboard=True)
-    markup.add(KeyboardButton("📢 Telegram xizmatlari"), KeyboardButton("📸 Instagram xizmatlari"))
-    markup.add(KeyboardButton("🎵 TikTok xizmatlari"), KeyboardButton("🔙 Orqaga qaytish"))
-    return markup
 
-# 3. Nomer olish asosiy menyusi (Siz so'ragan 3 ta bo'lim)
-def numbers_main_menu():
-    markup = ReplyKeyboardMarkup(resize_keyboard=True)
-    markup.add(KeyboardButton("✈️ Telegram nomer"), KeyboardButton("🌐 Boshqa tarmoq"))
-    markup.add(KeyboardButton("🔙 Orqaga qaytish"))
-    return markup
+def main_menu() -> ReplyKeyboardMarkup:
+    keyboard = [
+        [KeyboardButton("🔥 Nakrutka (SMM)"), KeyboardButton("📱 Virtual nomer")],
+        [KeyboardButton("💰 Balans"), KeyboardButton("📦 Buyurtmalarim")],
+        [KeyboardButton("⚙️ Sozlamalar / Yordam")],
+    ]
+    return ReplyKeyboardMarkup(keyboard, resize_keyboard=True)
 
-# 4. Telegram nomer uchun barcha davlatlar menyusi
-def telegram_countries_menu():
-    markup = ReplyKeyboardMarkup(resize_keyboard=True)
-    markup.add(KeyboardButton("🇺🇿 O'zbekiston (TG)"), KeyboardButton("🇷🇺 Rossiya (TG)"))
-    markup.add(KeyboardButton("🇰🇿 Qozog'iston (TG)"), KeyboardButton("🇺🇸 AQSh (TG)"))
-    markup.add(KeyboardButton("🇬🇧 Buyuk Britaniya (TG)"), KeyboardButton("🇹🇷 Turkiya (TG)"))
-    markup.add(KeyboardButton("🇺🇦 Ukraina (TG)"), KeyboardButton("🇩🇪 Germaniya (TG)"))
-    markup.add(KeyboardButton("🔙 Orqaga qaytish"))
-    return markup
 
-# 5. Boshqa tarmoq menyusi (YouTube va Google)
-def other_networks_menu():
-    markup = ReplyKeyboardMarkup(resize_keyboard=True)
-    markup.add(KeyboardButton("▶️ YouTube nomer tasdiqlash"), KeyboardButton("🔍 Google nomer tasdiqlash"))
-    markup.add(KeyboardButton("🔙 Orqaga qaytish"))
-    return markup
+def smm_platforms_kb() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup([
+        [
+            InlineKeyboardButton("Telegram", callback_data="smm_plat:tg"),
+            InlineKeyboardButton("Instagram", callback_data="smm_plat:ig"),
+        ],
+        [
+            InlineKeyboardButton("YouTube", callback_data="smm_plat:yt"),
+            InlineKeyboardButton("TikTok", callback_data="smm_plat:tt"),
+        ],
+        [InlineKeyboardButton("⬅️ Yopish", callback_data="close_menu")],
+    ])
 
-# 6. Hisob to'ldirish menyusi
-def balance_menu():
-    markup = ReplyKeyboardMarkup(resize_keyboard=True)
-    markup.add(KeyboardButton("💳 Uzcard / Humo"), KeyboardButton("🌐 Click / Payme"))
-    markup.add(KeyboardButton("🔙 Orqaga qaytish"))
-    return markup
 
-@bot.message_handler(commands=['start'])
-def send_welcome(message):
-    bot.send_message(
-        message.chat.id, 
-        f"Assalomu alaykum! {message.from_user.first_name}\nAsosiy menyudasiz:", 
-        reply_markup=main_menu()
+def sms_services_kb() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup([
+        [
+            InlineKeyboardButton("Telegram", callback_data="sms_srv:tg"),
+            InlineKeyboardButton("WhatsApp", callback_data="sms_srv:wa"),
+        ],
+        [
+            InlineKeyboardButton("Google", callback_data="sms_srv:gg"),
+            InlineKeyboardButton("⬅️ Yopish", callback_data="close_menu")],
+        ],
+    ])
+
+
+def balance_kb() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup([
+        [InlineKeyboardButton("💳 Karta (chek yuborish)", callback_data="pay:card")],
+        [
+            InlineKeyboardButton("⭐️ Telegram Stars", callback_data="pay:stars"),
+            InlineKeyboardButton("💎 TON", callback_data="pay:ton"),
+        ],
+    ])
+
+
+async def start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    user = update.effective_user
+    text = (
+        f"👋 Xush kelibsiz, {user.first_name}!\n"
+        f"🆔 ID: <code>{user.id}</code> | 💰 Balans: <b>0 so‘m</b>\n\n"
+        "Kerakli bo‘limni tanlang:"
+    )
+    await update.message.reply_text(text, parse_mode="HTML", reply_markup=main_menu())
+
+
+async def admin_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if ADMIN_ID and update.effective_user.id != ADMIN_ID:
+        return
+    await update.message.reply_text(
+        "👨‍💻 <b>Admin panel (@kenzosmmbot)</b>\n"
+        "• Holat: Online (Render)\n"
+        "• Keyingi bosqich: chek tasdiqlash va API ulash.",
+        parse_mode="HTML",
     )
 
-@bot.message_handler(func=lambda message: True)
-def handle_message(message):
-    text = message.text
-    
-    # Asosiy menyuga yoki bo'lim boshiga qaytish
-    if text == "🔙 Orqaga qaytish":
-        bot.send_message(message.chat.id, "🏠 Asosiy menyu:", reply_markup=main_menu())
-        
-    # --- XIZMATLAR BO'LIMI ---
-    elif text == "🛒 Xizmatlar":
-        bot.send_message(message.chat.id, "✨ Kerakli tarmoqni tanlang:", reply_markup=services_menu())
-        
-    elif text == "📢 Telegram xizmatlari":
-        bot.send_message(message.chat.id, "📌 Telegram obunachilar va ko'rishlar narxlari...")
-    elif text == "📸 Instagram xizmatlari":
-        bot.send_message(message.chat.id, "📌 Instagram followers va layklar narxlari...")
-    elif text == "🎵 TikTok xizmatlari":
-        bot.send_message(message.chat.id, "📌 TikTok prosmotr va LIKE narxlari...")
-        
-    # --- NOMER OLISH (ASOSIY 3 TA BO'LIM) ---
-    elif text == "📞 Nomer olish":
-        bot.send_message(message.chat.id, "📞 Kerakli bo'limni tanlang:", reply_markup=numbers_main_menu())
-        
-    # 1. Telegram nomer bo'limi
-    elif text == "✈️ Telegram nomer":
-        bot.send_message(message.chat.id, "🇺🇿 🇷🇺 Telegram uchun davlatni tanlang:", reply_markup=telegram_countries_menu())
-        
-    elif text == "🇺🇿 O'zbekiston (TG)":
-        bot.send_message(message.chat.id, "🇺🇿 O'zbekiston Telegram raqami narxi: 6,000 so'm.")
-    elif text == "🇷🇺 Rossiya (TG)":
-        bot.send_message(message.chat.id, "🇷🇺 Rossiya Telegram raqami narxi: 9,000 so'm.")
-    elif text == "🇰🇿 Qozog'iston (TG)":
-        bot.send_message(message.chat.id, "🇰🇿 Qozog'iston Telegram raqami narxi: 8,000 so'm.")
-    elif text == "🇺🇸 AQSh (TG)":
-        bot.send_message(message.chat.id, "🇺🇸 AQSh Telegram raqami narxi: 14,000 so'm.")
-    elif text == "🇬🇧 Buyuk Britaniya (TG)":
-        bot.send_message(message.chat.id, "🇬🇧 Buyuk Britaniya Telegram raqami narxi: 11,000 so'm.")
-    elif text == "🇹🇷 Turkiya (TG)":
-        bot.send_message(message.chat.id, "🇹🇷 Turkiya Telegram raqami narxi: 10,000 so'm.")
-    elif text == "🇺🇦 Ukraina (TG)":
-        bot.send_message(message.chat.id, "🇺🇦 Ukraina Telegram raqami narxi: 7,000 so'm.")
-    elif text == "🇩🇪 Germaniya (TG)":
-        bot.send_message(message.chat.id, "🇩🇪 Germaniya Telegram raqami narxi: 12,000 so'm.")
 
-    # 2. Boshqa tarmoq bo'limi (YouTube va Google)
-    elif text == "🌐 Boshqa tarmoq":
-        bot.send_message(message.chat.id, "🌐 Xizmat turini tanlang:", reply_markup=other_networks_menu())
-        
-    elif text == "▶️ YouTube nomer tasdiqlash":
-        bot.send_message(message.chat.id, "▶️ YouTube kanalni nomer orqali tasdiqlash (SMS qabul qilish) narxi: 15,000 so'm.")
-    elif text == "🔍 Google nomer tasdiqlash":
-        bot.send_message(message.chat.id, "🔍 Google akkountni nomer orqali tasdiqlash (SMS qabul qilish) narxi: 15,000 so'm.")
-        
-    # --- HISOB TO'LDIRISH BO'LIMI ---
-    elif text == "💵 Hisob to'ldirish":
-        bot.send_message(message.chat.id, "💳 To'lov turini tanlang:", reply_markup=balance_menu())
-        
-    elif text == "💳 Uzcard / Humo":
-        bot.send_message(message.chat.id, "💳 Karta: 8600 0000 0000 0000\nKarta egasi: Kenzo SMM\n\nTo'lov qilgach chekni adminga yuboring.", parse_mode="Markdown")
-    elif text == "🌐 Click / Payme":
-        bot.send_message(message.chat.id, "🌐 Avtomatik to'lov havolasi: click.uz/...", parse_mode="Markdown")
+async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    msg = update.message.text
+    if msg == "🔥 Nakrutka (SMM)":
+        await update.message.reply_text("Platformani tanlang:", reply_markup=smm_platforms_kb())
+    elif msg == "📱 Virtual nomer":
+        await update.message.reply_text("Qaysi servis uchun nomer kerak?", reply_markup=sms_services_kb())
+    elif msg == "💰 Balans":
+        await update.message.reply_text(
+            "💰 Joriy balans: <b>0 so‘m</b>\nTo‘ldirish usulini tanlang:",
+            parse_mode="HTML",
+            reply_markup=balance_kb(),
+        )
+    elif msg == "📦 Buyurtmalarim":
+        await update.message.reply_text("📦 Hozircha faol buyurtmalar yo‘q.")
+    elif msg == "⚙️ Sozlamalar / Yordam":
+        await update.message.reply_text(
+            "⚙️ Til: O‘zbekcha\n👨‍💻 Admin bilan bog‘lanish: @Akkaunt_savdo_kanal26"
+        )
 
-    # --- ODDIY BO'LIMLAR ---
-    elif text == "📦 Buyurtmalarim":
-        bot.send_message(message.chat.id, "📦 Sizda hozircha faol buyurtmalar yo'q.")
-        
-    elif text == "💰 Pul ishlash":
-        bot.send_message(message.chat.id, "💰 Do'stlaringizni taklif qiling va foiz oling!\n\nSizning havolangiz: t.me/KenzoSmmBot?start=ref123", parse_mode="Markdown")
-        
-    elif text == "💳 Mening hisobim":
-        bot.send_message(message.chat.id, f"👤 Ism: {message.from_user.first_name}\n🆔 ID: {message.from_user.id}\n💳 Balans: 0 so'm", parse_mode="Markdown")
-        
-    elif text == "📩 Murojaat":
-        bot.send_message(message.chat.id, "📩 Savol va takliflar uchun admin: @Admin")
-        
-    elif text == "🤝 Hamkorlik":
-        bot.send_message(message.chat.id, "🤝 Reklama va hamkorlik bo'yicha adminga yozing.")
-        
+
+async def handle_callbacks(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    query = update.callback_query
+    await query.answer()
+    if query.data == "close_menu":
+        await query.message.delete()
     else:
-        bot.send_message(message.chat.id, "Iltimos, pastdagi tugmalardan foydalaning 🔽", reply_markup=main_menu())
+        await query.edit_message_text(f"Tanlandi: <code>{query.data}</code>", parse_mode="HTML")
 
-print("Bot ishga tushdi...")
-bot.infinity_polling()
+
+async def health_handler(request: web.Request) -> web.Response:
+    return web.Response(text="OK")
+
+
+async def run_all() -> None:
+    web_app = web.Application()
+    web_app.router.add_get("/", health_handler)
+    web_app.router.add_get("/health", health_handler)
+    runner = web.AppRunner(web_app)
+    await runner.setup()
+    site = web.TCPSite(runner, "0.0.0.0", PORT)
+    await site.start()
+    logger.info("Health server started on port %s", PORT)
+
+    tg_app = Application.builder().token(TOKEN).build()
+    tg_app.add_handler(CommandHandler("start", start))
+    tg_app.add_handler(CommandHandler("admin", admin_cmd))
+    tg_app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, handle_text))
+    tg_app.add_handler(CallbackQueryHandler(handle_callbacks))
+
+    await tg_app.initialize()
+    await tg_app.start()
+    await tg_app.updater.start_polling(drop_pending_updates=True)
+
+    try:
+        while True:
+            await asyncio.sleep(3600)
+    finally:
+        await tg_app.updater.stop()
+        await tg_app.stop()
+        await tg_app.shutdown()
+        await runner.cleanup()
+
+
+if __name__ == "__main__":
+    asyncio.run(run_all())
+    
