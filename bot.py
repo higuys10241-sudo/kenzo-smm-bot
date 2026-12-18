@@ -1,4 +1,6 @@
 import asyncio
+import hashlib
+import hmac
 import logging
 import os
 import aiohttp
@@ -27,24 +29,32 @@ logger = logging.getLogger(__name__)
 
 TOKEN = os.environ["BOT_TOKEN"]
 ADMIN_ID = int(os.environ.get("ADMIN_ID", "0"))
+ADMIN_USERNAME = os.environ.get("ADMIN_USERNAME", "@kenzo_youtuber").strip()
+if not ADMIN_USERNAME.startswith("@"):
+    ADMIN_USERNAME = f"@{ADMIN_USERNAME}"
 PORT = int(os.environ.get("PORT", "10000"))
 
 # TopSMM / SMM API
 SMM_API_URL = os.environ.get("SMM_API_URL", "https://topsmm.uz/api/v2")
 SMM_API_KEY = os.environ.get("SMM_API_KEY", "")
-SMM_MARKUP_PCT = float(os.environ.get("SMM_MARKUP_PCT", "100"))  # Ustama foiz (%)
-SMM_MIN_RATE_1K = int(os.environ.get("SMM_MIN_RATE_1K", "5000"))   # Minimal 1000 dona narxi
-SMM_RATE_PER_1K = int(os.environ.get("SMM_RATE_PER_1K", "15000"))  # Fallback narx
+SMM_MARKUP_PCT = float(os.environ.get("SMM_MARKUP_PCT", "100"))
+SMM_MIN_RATE_1K = int(os.environ.get("SMM_MIN_RATE_1K", "5000"))
+SMM_RATE_PER_1K = int(os.environ.get("SMM_RATE_PER_1K", "15000"))
 
 # Virtual nomer (SMS) API
 SMS_API_URL = os.environ.get(
     "SMS_API_URL", "https://sms-provider.example/stubs/handler_api.php"
 )
 SMS_API_KEY = os.environ.get("SMS_API_KEY", "")
+SMS_SVC_YT = os.environ.get("SMS_SVC_YT", "yt")
 
 # Checkout.uz
-CHECKOUT_SECRET_KEY = os.environ.get("CHECKOUT_SECRET_KEY", "")
+CHECKOUT_SECRET_KEY = os.environ.get("CHECKOUT_SECRET_KEY", "").strip()
+CHECKOUT_API_URL = os.environ.get("CHECKOUT_API_URL", "").strip()
 CHECKOUT_PAYMENT_LINK = os.environ.get("CHECKOUT_PAYMENT_LINK", "").strip()
+CHECKOUT_WEBHOOK_SECRET = os.environ.get(
+    "CHECKOUT_WEBHOOK_SECRET", CHECKOUT_SECRET_KEY
+).strip()
 CHECKOUT_WEBHOOK_PATH = os.environ.get("CHECKOUT_WEBHOOK_PATH", "/webhook/checkout")
 
 MAIN_MENU_BUTTONS = {
@@ -86,14 +96,48 @@ def smm_platforms_kb() -> InlineKeyboardMarkup:
     ])
 
 
+def sms_services_kb() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup([
+        [
+            InlineKeyboardButton("Telegram", callback_data="sms_srv:tg"),
+            InlineKeyboardButton("WhatsApp", callback_data="sms_srv:wa"),
+        ],
+        [
+            InlineKeyboardButton("YouTube", callback_data="sms_srv:yt"),
+            InlineKeyboardButton("Google", callback_data="sms_srv:gg"),
+        ],
+        [InlineKeyboardButton("⬅️ Yopish", callback_data="close_menu")],
+    ])
+
+
+def topup_amounts_kb() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup([
+        [
+            InlineKeyboardButton("10 000 so‘m", callback_data="topup:10000"),
+            InlineKeyboardButton("30 000 so‘m", callback_data="topup:30000"),
+        ],
+        [
+            InlineKeyboardButton("50 000 so‘m", callback_data="topup:50000"),
+            InlineKeyboardButton("100 000 so‘m", callback_data="topup:100000"),
+        ],
+        [InlineKeyboardButton("⬅️ Yopish", callback_data="close_menu")],
+    ])
+
+
 def balance_kb(user_id: int) -> InlineKeyboardMarkup:
     rows = []
-    if CHECKOUT_PAYMENT_LINK.startswith(("http://", "https://")):
+    if CHECKOUT_API_URL and CHECKOUT_SECRET_KEY:
+        rows.append([
+            InlineKeyboardButton("💳 Checkout.uz (Summa tanlash)", callback_data="pay:checkout_menu")
+        ])
+    elif CHECKOUT_PAYMENT_LINK.startswith(("http://", "https://")):
         sep = "&" if "?" in CHECKOUT_PAYMENT_LINK else "?"
         pay_url = f"{CHECKOUT_PAYMENT_LINK}{sep}ref={user_id}"
         rows.append([InlineKeyboardButton("💳 Checkout.uz (Karta)", url=pay_url)])
     else:
-        rows.append([InlineKeyboardButton("💳 Checkout.uz sozlanmagan", callback_data="pay:checkout_info")])
+        rows.append([
+            InlineKeyboardButton("💳 Checkout.uz sozlanmagan", callback_data="pay:checkout_info")
+        ])
     rows.append([InlineKeyboardButton("⭐️ Telegram Stars", callback_data="pay:stars")])
     rows.append([InlineKeyboardButton("⬅️ Yopish", callback_data="close_menu")])
     return InlineKeyboardMarkup(rows)
@@ -108,6 +152,52 @@ def guide_kb() -> InlineKeyboardMarkup:
         [InlineKeyboardButton("💳 Checkout.uz to‘lov", callback_data="guide:pay")],
         [InlineKeyboardButton("⬅️ Yopish", callback_data="close_menu")],
     ])
+
+
+def extract_payment_url(data: dict) -> str | None:
+    if not isinstance(data, dict):
+        return None
+    for key in ("payment_url", "checkout_url", "url", "pay_url"):
+        val = data.get(key)
+        if isinstance(val, str) and val.startswith(("http://", "https://")):
+            return val
+    nested = data.get("data")
+    if isinstance(nested, dict):
+        return extract_payment_url(nested)
+    return None
+
+
+async def create_checkout_payment(user_id: int, amount_uzs: int) -> str | None:
+    if not CHECKOUT_API_URL or not CHECKOUT_SECRET_KEY:
+        return None
+    headers = {
+        "Authorization": f"Bearer {CHECKOUT_SECRET_KEY}",
+        "Content-Type": "application/json",
+    }
+    payload = {
+        "amount": amount_uzs,
+        "currency": "UZS",
+        "metadata": {"user_id": user_id, "amount_uzs": amount_uzs},
+    }
+    try:
+        async with aiohttp.ClientSession() as session:
+            async with session.post(
+                CHECKOUT_API_URL, json=payload, headers=headers, timeout=20
+            ) as resp:
+                data = await resp.json(content_type=None)
+                return extract_payment_url(data)
+    except Exception:
+        logger.exception("Checkout API xatosi")
+        return None
+
+
+def verify_checkout_signature(raw_body: bytes, signature: str) -> bool:
+    if not CHECKOUT_WEBHOOK_SECRET or not signature:
+        return True
+    expected = hmac.new(
+        CHECKOUT_WEBHOOK_SECRET.encode(), raw_body, hashlib.sha256
+    ).hexdigest()
+    return hmac.compare_digest(expected, signature.strip())
 
 
 async def smm_get_services() -> list[dict]:
@@ -141,8 +231,6 @@ def select_balanced_services(all_services: list[dict], plat: str) -> list[dict]:
     ]
     normal = [s for s in plat_services if not is_premium_service(s)]
     premium = [s for s in plat_services if is_premium_service(s)]
-
-    # Oddiy (5 tagacha) va Premium (3 tagacha) xizmatlarni birga chiqaramiz
     selected = normal[:5] + premium[:3]
     if not selected:
         selected = plat_services[:8]
@@ -183,10 +271,11 @@ async def smm_create_order(service_id: str, link: str, quantity: int) -> dict:
 async def sms_get_number(service_code: str, country: str = "0") -> str:
     if not SMS_API_KEY:
         return "ERROR:NO_API_KEY"
+    api_service = SMS_SVC_YT if service_code == "yt" else service_code
     params = {
         "api_key": SMS_API_KEY,
         "action": "getNumber",
-        "service": service_code,
+        "service": api_service,
         "country": country,
     }
     try:
@@ -217,11 +306,12 @@ async def admin_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         return
     await update.message.reply_text(
         "👨‍💻 <b>Admin panel (@kenzosmmbot)</b>\n"
+        f"• Admin: <b>{ADMIN_USERNAME}</b>\n"
         f"• Foydalanuvchilar: <b>{len(balances)}</b>\n"
         f"• SMM API: <b>{'OK' if SMM_API_KEY else 'YO‘Q'}</b> (kesh: {len(services_cache)} xizmat)\n"
         f"• Ustama: <b>{SMM_MARKUP_PCT}%</b> | Min: <b>{SMM_MIN_RATE_1K:,}/1k</b>\n"
         f"• SMS API: <b>{'OK' if SMS_API_KEY else 'YO‘Q'}</b>\n"
-        f"• Checkout.uz: <b>{'OK' if CHECKOUT_SECRET_KEY else 'YO‘Q'}</b>",
+        f"• Checkout.uz: <b>{'OK' if (CHECKOUT_SECRET_KEY and CHECKOUT_API_URL) else 'YO‘Q'}</b>",
         parse_mode="HTML",
     )
 
@@ -244,7 +334,6 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
     user = update.effective_user
     msg = (update.message.text or "").strip()
 
-    # Boshqa menyu tugmasi bosilsa, SMM kiritish holatini bekor qilamiz
     if msg in MAIN_MENU_BUTTONS:
         context.user_data.pop("smm_step", None)
 
@@ -323,14 +412,11 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
             reply_markup=smm_platforms_kb(),
         )
     elif msg == "📱 Virtual nomer":
-        kb = InlineKeyboardMarkup([
-            [
-                InlineKeyboardButton("Telegram", callback_data="sms_srv:tg"),
-                InlineKeyboardButton("WhatsApp", callback_data="sms_srv:wa"),
-            ],
-            [InlineKeyboardButton("⬅️ Yopish", callback_data="close_menu")],
-        ])
-        await update.message.reply_text("📱 Servisni tanlang:", reply_markup=kb)
+        await update.message.reply_text(
+            "📱 <b>Virtual nomer</b>\nQaysi servis uchun nomer kerak?",
+            parse_mode="HTML",
+            reply_markup=sms_services_kb(),
+        )
     elif msg == "💰 Balans":
         bal = get_balance(user.id)
         await update.message.reply_text(
@@ -353,7 +439,7 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
         )
     elif msg == "⚙️ Sozlamalar / Yordam":
         await update.message.reply_text(
-            "⚙️ Til: O‘zbekcha\n👨‍💻 Admin: @Akkaunt_savdo_kanal26"
+            f"⚙️ Til: O‘zbekcha\n👨‍💻 Admin: {ADMIN_USERNAME}"
         )
 
 
@@ -407,14 +493,41 @@ async def handle_callbacks(update: Update, context: ContextTypes.DEFAULT_TYPE) -
     elif data.startswith("sms_srv:"):
         srv = data.split(":", 1)[1]
         raw = await sms_get_number(srv)
-        await query.edit_message_text(f"📱 <code>{raw}</code>", parse_mode="HTML")
+        orders.setdefault(query.from_user.id, []).append(f"SMS ({srv}): {raw}")
+        await query.edit_message_text(
+            f"📱 Servis: <b>{srv.upper()}</b>\nJavob: <code>{raw}</code>",
+            parse_mode="HTML",
+        )
+    elif data == "pay:checkout_menu":
+        await query.edit_message_text(
+            "💳 <b>Checkout.uz</b> — balansni to‘ldirish summasini tanlang:",
+            parse_mode="HTML",
+            reply_markup=topup_amounts_kb(),
+        )
+    elif data.startswith("topup:"):
+        amount = int(data.split(":", 1)[1])
+        pay_url = await create_checkout_payment(query.from_user.id, amount)
+        if not pay_url:
+            await query.edit_message_text(
+                f"⚠️ Checkout.uz to‘lov havolasini yaratib bo‘lmadi. Admin: {ADMIN_USERNAME}"
+            )
+            return
+        kb = InlineKeyboardMarkup([
+            [InlineKeyboardButton(f"💳 {amount:,} so‘m to‘lash", url=pay_url)],
+            [InlineKeyboardButton("⬅️ Yopish", callback_data="close_menu")],
+        ])
+        await query.edit_message_text(
+            f"💳 <b>{amount:,} so‘m</b> uchun Checkout.uz havolasi tayyor:",
+            parse_mode="HTML",
+            reply_markup=kb,
+        )
     elif data == "pay:checkout_info":
         await query.edit_message_text(
-            "💳 Checkout.uz to‘lov havolasi hali sozlanmagan. Admin: @Akkaunt_savdo_kanal26"
+            f"💳 Checkout.uz to‘lov havolasi hali sozlanmagan. Admin: {ADMIN_USERNAME}"
         )
     elif data == "pay:stars":
         await query.edit_message_text(
-            "⭐️ Telegram Stars hozircha test rejimida. Admin: @Akkaunt_savdo_kanal26"
+            f"⭐️ Telegram Stars hozircha test rejimida. Admin: {ADMIN_USERNAME}"
         )
     elif data == "guide:smm":
         await query.edit_message_text(
@@ -422,11 +535,11 @@ async def handle_callbacks(update: Update, context: ContextTypes.DEFAULT_TYPE) -
         )
     elif data == "guide:sms":
         await query.edit_message_text(
-            "📘 Servisni tanlang → nomer oling → SMS kodni kuting."
+            "📘 Servisni tanlang (Telegram, WhatsApp, YouTube, Google) → nomer oling → SMS kodni kuting."
         )
     elif data == "guide:pay":
         await query.edit_message_text(
-            "📘 Balans → Checkout.uz (Karta) orqali to‘lang."
+            "📘 Balans → Checkout.uz → summani tanlang va to‘lovni yakunlang."
         )
 
 
@@ -436,8 +549,17 @@ async def health_handler(request: web.Request) -> web.Response:
 
 def make_checkout_webhook(tg_app: Application):
     async def checkout_webhook(request: web.Request) -> web.Response:
+        raw_body = await request.read()
+        sig = (
+            request.headers.get("X-Signature")
+            or request.headers.get("X-Checkout-Signature")
+            or ""
+        )
+        if not verify_checkout_signature(raw_body, sig):
+            return web.Response(status=401, text="Invalid signature")
         try:
-            payload = await request.json()
+            import json
+            payload = json.loads(raw_body.decode("utf-8"))
         except Exception:
             return web.Response(status=400, text="Invalid JSON")
         event_type = payload.get("type", "")
