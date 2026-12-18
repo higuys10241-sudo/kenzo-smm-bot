@@ -32,8 +32,9 @@ PORT = int(os.environ.get("PORT", "10000"))
 # TopSMM / SMM API
 SMM_API_URL = os.environ.get("SMM_API_URL", "https://topsmm.uz/api/v2")
 SMM_API_KEY = os.environ.get("SMM_API_KEY", "")
-SMM_MARKUP_PCT = float(os.environ.get("SMM_MARKUP_PCT", "20"))
-SMM_RATE_PER_1K = int(os.environ.get("SMM_RATE_PER_1K", "15000"))
+SMM_MARKUP_PCT = float(os.environ.get("SMM_MARKUP_PCT", "100"))  # Ustama foiz (%)
+SMM_MIN_RATE_1K = int(os.environ.get("SMM_MIN_RATE_1K", "5000"))   # Minimal 1000 dona narxi
+SMM_RATE_PER_1K = int(os.environ.get("SMM_RATE_PER_1K", "15000"))  # Fallback narx
 
 # Virtual nomer (SMS) API
 SMS_API_URL = os.environ.get(
@@ -43,8 +44,17 @@ SMS_API_KEY = os.environ.get("SMS_API_KEY", "")
 
 # Checkout.uz
 CHECKOUT_SECRET_KEY = os.environ.get("CHECKOUT_SECRET_KEY", "")
-CHECKOUT_PAYMENT_LINK = os.environ.get("CHECKOUT_PAYMENT_LINK", "https://checkout.uz/pay")
+CHECKOUT_PAYMENT_LINK = os.environ.get("CHECKOUT_PAYMENT_LINK", "").strip()
 CHECKOUT_WEBHOOK_PATH = os.environ.get("CHECKOUT_WEBHOOK_PATH", "/webhook/checkout")
+
+MAIN_MENU_BUTTONS = {
+    "🔥 Nakrutka (SMM)",
+    "📱 Virtual nomer",
+    "💰 Balans",
+    "📦 Buyurtmalarim",
+    "📘 Qo‘llanma",
+    "⚙️ Sozlamalar / Yordam",
+}
 
 # Vaqtinchalik xotira
 balances: dict[int, int] = {}
@@ -77,13 +87,16 @@ def smm_platforms_kb() -> InlineKeyboardMarkup:
 
 
 def balance_kb(user_id: int) -> InlineKeyboardMarkup:
-    base_url = CHECKOUT_PAYMENT_LINK.rstrip("/")
-    pay_url = f"{base_url}?ref={user_id}"
-    return InlineKeyboardMarkup([
-        [InlineKeyboardButton("💳 Checkout.uz (Karta)", url=pay_url)],
-        [InlineKeyboardButton("⭐️ Telegram Stars", callback_data="pay:stars")],
-        [InlineKeyboardButton("⬅️ Yopish", callback_data="close_menu")],
-    ])
+    rows = []
+    if CHECKOUT_PAYMENT_LINK.startswith(("http://", "https://")):
+        sep = "&" if "?" in CHECKOUT_PAYMENT_LINK else "?"
+        pay_url = f"{CHECKOUT_PAYMENT_LINK}{sep}ref={user_id}"
+        rows.append([InlineKeyboardButton("💳 Checkout.uz (Karta)", url=pay_url)])
+    else:
+        rows.append([InlineKeyboardButton("💳 Checkout.uz sozlanmagan", callback_data="pay:checkout_info")])
+    rows.append([InlineKeyboardButton("⭐️ Telegram Stars", callback_data="pay:stars")])
+    rows.append([InlineKeyboardButton("⬅️ Yopish", callback_data="close_menu")])
+    return InlineKeyboardMarkup(rows)
 
 
 def guide_kb() -> InlineKeyboardMarkup:
@@ -114,25 +127,37 @@ async def smm_get_services() -> list[dict]:
     return services_cache
 
 
-def filter_services_by_platform(all_services: list[dict], plat: str) -> list[dict]:
+def is_premium_service(svc: dict) -> bool:
+    text = f"{svc.get('name', '')} {svc.get('category', '')}".lower()
+    return any(k in text for k in ("premium", "vip", "pro", "hq", "real"))
+
+
+def select_balanced_services(all_services: list[dict], plat: str) -> list[dict]:
     plat_l = plat.lower()
-    matched = []
-    for svc in all_services:
-        name = str(svc.get("name", "")).lower()
-        cat = str(svc.get("category", "")).lower()
-        if plat_l in name or plat_l in cat:
-            matched.append(svc)
-    return matched[:8]
+    plat_services = [
+        svc
+        for svc in all_services
+        if plat_l in f"{svc.get('name', '')} {svc.get('category', '')}".lower()
+    ]
+    normal = [s for s in plat_services if not is_premium_service(s)]
+    premium = [s for s in plat_services if is_premium_service(s)]
+
+    # Oddiy (5 tagacha) va Premium (3 tagacha) xizmatlarni birga chiqaramiz
+    selected = normal[:5] + premium[:3]
+    if not selected:
+        selected = plat_services[:8]
+    return selected
 
 
 def calc_rate_1k(svc: dict) -> int:
     try:
         raw_rate = float(svc.get("rate", 0))
         if raw_rate > 0:
-            return max(1, int(round(raw_rate * (1 + SMM_MARKUP_PCT / 100.0))))
+            price = int(round(raw_rate * (1 + SMM_MARKUP_PCT / 100.0)))
+            return max(SMM_MIN_RATE_1K, price)
     except Exception:
         pass
-    return SMM_RATE_PER_1K
+    return max(SMM_MIN_RATE_1K, SMM_RATE_PER_1K)
 
 
 async def smm_create_order(service_id: str, link: str, quantity: int) -> dict:
@@ -174,6 +199,7 @@ async def sms_get_number(service_code: str, country: str = "0") -> str:
 
 
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    context.user_data.pop("smm_step", None)
     user = update.effective_user
     bal = get_balance(user.id)
     await update.message.reply_text(
@@ -193,6 +219,7 @@ async def admin_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         "👨‍💻 <b>Admin panel (@kenzosmmbot)</b>\n"
         f"• Foydalanuvchilar: <b>{len(balances)}</b>\n"
         f"• SMM API: <b>{'OK' if SMM_API_KEY else 'YO‘Q'}</b> (kesh: {len(services_cache)} xizmat)\n"
+        f"• Ustama: <b>{SMM_MARKUP_PCT}%</b> | Min: <b>{SMM_MIN_RATE_1K:,}/1k</b>\n"
         f"• SMS API: <b>{'OK' if SMS_API_KEY else 'YO‘Q'}</b>\n"
         f"• Checkout.uz: <b>{'OK' if CHECKOUT_SECRET_KEY else 'YO‘Q'}</b>",
         parse_mode="HTML",
@@ -217,6 +244,10 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
     user = update.effective_user
     msg = (update.message.text or "").strip()
 
+    # Boshqa menyu tugmasi bosilsa, SMM kiritish holatini bekor qilamiz
+    if msg in MAIN_MENU_BUTTONS:
+        context.user_data.pop("smm_step", None)
+
     if context.user_data.get("smm_step") == "link":
         if not (
             msg.startswith("http://")
@@ -230,7 +261,7 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
             return
         context.user_data["smm_link"] = msg
         context.user_data["smm_step"] = "qty"
-        rate_1k = int(context.user_data.get("smm_rate_1k", SMM_RATE_PER_1K))
+        rate_1k = int(context.user_data.get("smm_rate_1k", SMM_MIN_RATE_1K))
         await update.message.reply_text(
             "🔢 Miqdorni kiriting (masalan: <code>100</code>, <code>500</code>, <code>1000</code>)\n"
             f"💵 Narx: <b>{rate_1k:,} so‘m / 1000 dona</b>",
@@ -249,7 +280,7 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
         qty = int(msg)
         svc_id = str(context.user_data.get("smm_svc_id", ""))
         svc_name = str(context.user_data.get("smm_svc_name", "TopSMM xizmati"))
-        rate_1k = int(context.user_data.get("smm_rate_1k", SMM_RATE_PER_1K))
+        rate_1k = int(context.user_data.get("smm_rate_1k", SMM_MIN_RATE_1K))
         link = context.user_data.get("smm_link", "")
         cost = max(1, (qty * rate_1k) // 1000)
         bal = get_balance(user.id)
@@ -286,7 +317,6 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
         return
 
     if msg == "🔥 Nakrutka (SMM)":
-        context.user_data.pop("smm_step", None)
         await update.message.reply_text(
             "🔥 <b>Nakrutka (SMM)</b>\nPlatformani tanlang:",
             parse_mode="HTML",
@@ -338,7 +368,7 @@ async def handle_callbacks(update: Update, context: ContextTypes.DEFAULT_TYPE) -
     elif data.startswith("smm_plat:"):
         plat = data.split(":", 1)[1]
         all_svc = await smm_get_services()
-        items = filter_services_by_platform(all_svc, plat)
+        items = select_balanced_services(all_svc, plat)
         if not items:
             await query.edit_message_text(
                 "⚠️ TopSMM’dan xizmatlar kelmadi. API kalitni tekshiring."
@@ -347,16 +377,17 @@ async def handle_callbacks(update: Update, context: ContextTypes.DEFAULT_TYPE) -
         rows = []
         for svc in items:
             sid = str(svc.get("service"))
-            name = str(svc.get("name", "Xizmat"))[:34]
+            tag = "⭐️" if is_premium_service(svc) else "👤"
+            name = str(svc.get("name", "Xizmat"))[:28]
             rate_1k = calc_rate_1k(svc)
             rows.append([
                 InlineKeyboardButton(
-                    f"{name} ({rate_1k:,}/1k)", callback_data=f"smm_svc:{sid}"
+                    f"{tag} {name} ({rate_1k:,}/1k)", callback_data=f"smm_svc:{sid}"
                 )
             ])
         rows.append([InlineKeyboardButton("⬅️ Yopish", callback_data="close_menu")])
         await query.edit_message_text(
-            f"🔥 <b>{plat.upper()}</b> — TopSMM xizmatini tanlang:",
+            f"🔥 <b>{plat.upper()}</b> — Oddiy (👤) va Premium (⭐️) xizmatlar:",
             parse_mode="HTML",
             reply_markup=InlineKeyboardMarkup(rows),
         )
@@ -377,13 +408,17 @@ async def handle_callbacks(update: Update, context: ContextTypes.DEFAULT_TYPE) -
         srv = data.split(":", 1)[1]
         raw = await sms_get_number(srv)
         await query.edit_message_text(f"📱 <code>{raw}</code>", parse_mode="HTML")
+    elif data == "pay:checkout_info":
+        await query.edit_message_text(
+            "💳 Checkout.uz to‘lov havolasi hali sozlanmagan. Admin: @Akkaunt_savdo_kanal26"
+        )
     elif data == "pay:stars":
         await query.edit_message_text(
-            "⭐️ Telegram Stars hozircha test rejimida. Checkout.uz’dan foydalaning."
+            "⭐️ Telegram Stars hozircha test rejimida. Admin: @Akkaunt_savdo_kanal26"
         )
     elif data == "guide:smm":
         await query.edit_message_text(
-            "📘 Platformani tanlang → TopSMM xizmatini oling → havola va miqdor yuboring."
+            "📘 Platformani tanlang → Oddiy (👤) yoki Premium (⭐️) xizmatni oling → havola va miqdor yuboring."
         )
     elif data == "guide:sms":
         await query.edit_message_text(
