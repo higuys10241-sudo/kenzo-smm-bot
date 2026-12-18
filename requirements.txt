@@ -1,2 +1,4 @@
-pyTelegramBotAPI
+python-telegram-bot==21.6
+aiohttp==3.10.10
+
 
