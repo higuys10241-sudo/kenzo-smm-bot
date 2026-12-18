@@ -60,7 +60,7 @@ def sms_services_kb() -> InlineKeyboardMarkup:
         ],
         [
             InlineKeyboardButton("Google", callback_data="sms_srv:gg"),
-            InlineKeyboardButton("⬅️ Yopish", callback_data="close_menu")],
+            InlineKeyboardButton("⬅️ Yopish", callback_data="close_menu"),
         ],
     ])
 
@@ -161,4 +161,3 @@ async def run_all() -> None:
 
 if __name__ == "__main__":
     asyncio.run(run_all())
-    
