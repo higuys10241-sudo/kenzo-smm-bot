@@ -49,8 +49,12 @@ SMS_SVC_YT = os.environ.get("SMS_SVC_YT", "yt")
 
 # Checkout.uz
 CHECKOUT_SECRET_KEY = os.environ.get("CHECKOUT_SECRET_KEY", "").strip()
-CHECKOUT_API_URL = os.environ.get("CHECKOUT_API_URL", "").strip()
-CHECKOUT_PAYMENT_LINK = os.environ.get("CHECKOUT_PAYMENT_LINK", "").strip()
+CHECKOUT_API_URL = os.environ.get(
+    "CHECKOUT_API_URL", "https://api.checkout.uz/v1/payments"
+).strip()
+CHECKOUT_PAYMENT_LINK = os.environ.get(
+    "CHECKOUT_PAYMENT_LINK", "https://checkout.uz"
+).strip()
 CHECKOUT_WEBHOOK_SECRET = os.environ.get(
     "CHECKOUT_WEBHOOK_SECRET", CHECKOUT_SECRET_KEY
 ).strip()
@@ -121,26 +125,15 @@ def topup_amounts_kb() -> InlineKeyboardMarkup:
 
 
 def balance_kb(user_id: int) -> InlineKeyboardMarkup:
-    rows = []
-    if CHECKOUT_API_URL and CHECKOUT_SECRET_KEY:
-        rows.append([
+    return InlineKeyboardMarkup([
+        [
             InlineKeyboardButton(
-                "💳 Checkout.uz (Summa tanlash)", callback_data="pay:checkout_menu"
+                "💳 Checkout.uz (To‘lov qilish)", callback_data="pay:checkout_menu"
             )
-        ])
-    elif CHECKOUT_PAYMENT_LINK.startswith(("http://", "https://")):
-        sep = "&" if "?" in CHECKOUT_PAYMENT_LINK else "?"
-        pay_url = f"{CHECKOUT_PAYMENT_LINK}{sep}ref={user_id}"
-        rows.append([InlineKeyboardButton("💳 Checkout.uz (Karta)", url=pay_url)])
-    else:
-        rows.append([
-            InlineKeyboardButton(
-                "💳 Checkout.uz sozlanmagan", callback_data="pay:checkout_info"
-            )
-        ])
-    rows.append([InlineKeyboardButton("⭐️ Telegram Stars", callback_data="pay:stars")])
-    rows.append([InlineKeyboardButton("⬅️ Yopish", callback_data="close_menu")])
-    return InlineKeyboardMarkup(rows)
+        ],
+        [InlineKeyboardButton("⭐️ Telegram Stars", callback_data="pay:stars")],
+        [InlineKeyboardButton("⬅️ Yopish", callback_data="close_menu")],
+    ])
 
 
 def guide_kb() -> InlineKeyboardMarkup:
@@ -167,28 +160,37 @@ def extract_payment_url(data: dict) -> str | None:
     return None
 
 
-async def create_checkout_payment(user_id: int, amount_uzs: int) -> str | None:
-    if not CHECKOUT_API_URL or not CHECKOUT_SECRET_KEY:
-        return None
-    headers = {
-        "Authorization": f"Bearer {CHECKOUT_SECRET_KEY}",
-        "Content-Type": "application/json",
-    }
-    payload = {
-        "amount": amount_uzs,
-        "currency": "UZS",
-        "metadata": {"user_id": user_id, "amount_uzs": amount_uzs},
-    }
-    try:
-        async with aiohttp.ClientSession() as session:
-            async with session.post(
-                CHECKOUT_API_URL, json=payload, headers=headers, timeout=20
-            ) as resp:
-                data = await resp.json(content_type=None)
-                return extract_payment_url(data)
-    except Exception:
-        logger.exception("Checkout API xatosi")
-        return None
+def fallback_checkout_url(user_id: int, amount_uzs: int) -> str:
+    base = CHECKOUT_PAYMENT_LINK.rstrip("/") or "https://checkout.uz"
+    sep = "&" if "?" in base else "?"
+    return f"{base}{sep}ref={user_id}&amount={amount_uzs}"
+
+
+async def create_checkout_payment(user_id: int, amount_uzs: int) -> tuple[str, bool]:
+    if CHECKOUT_API_URL and CHECKOUT_SECRET_KEY:
+        headers = {
+            "Authorization": f"Bearer {CHECKOUT_SECRET_KEY}",
+            "X-Api-Key": CHECKOUT_SECRET_KEY,
+            "Content-Type": "application/json",
+        }
+        payload = {
+            "amount": amount_uzs,
+            "currency": "UZS",
+            "metadata": {"user_id": user_id, "amount_uzs": amount_uzs},
+        }
+        try:
+            async with aiohttp.ClientSession() as session:
+                async with session.post(
+                    CHECKOUT_API_URL, json=payload, headers=headers, timeout=20
+                ) as resp:
+                    data = await resp.json(content_type=None)
+                    url = extract_payment_url(data)
+                    if url:
+                        return url, True
+                    logger.warning("Checkout API URL qaytarmadi: %s", data)
+        except Exception:
+            logger.exception("Checkout API xatosi")
+    return fallback_checkout_url(user_id, amount_uzs), False
 
 
 def verify_checkout_signature(raw_body: bytes, signature: str) -> bool:
@@ -231,7 +233,8 @@ def select_balanced_services(all_services: list[dict], plat: str) -> list[dict]:
     ]
     normal = [s for s in plat_services if not is_premium_service(s)]
     premium = [s for s in plat_services if is_premium_service(s)]
-    selected = normal[:5] + premium[:3]
+    # Oddiy (👤) xizmatlar birinchi, keyin Premium (⭐️)
+    selected = normal[:6] + premium[:3]
     if not selected:
         selected = plat_services[:8]
     return selected
@@ -310,7 +313,7 @@ async def admin_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         f"• SMM API: <b>{'OK' if SMM_API_KEY else 'YO‘Q'}</b> (kesh: {len(services_cache)} xizmat)\n"
         f"• Ustama: <b>+{int(SMM_MARKUP_PCT)}%</b> (TopSMM narxidan)\n"
         f"• SMS API: <b>{'OK' if SMS_API_KEY else 'YO‘Q'}</b>\n"
-        f"• Checkout.uz: <b>{'OK' if (CHECKOUT_SECRET_KEY and CHECKOUT_API_URL) else 'YO‘Q'}</b>",
+        f"• Checkout.uz: <b>{'API OK' if (CHECKOUT_SECRET_KEY and CHECKOUT_API_URL) else 'LINK/FALLBACK'}</b>",
         parse_mode="HTML",
     )
 
@@ -524,28 +527,24 @@ async def handle_callbacks(update: Update, context: ContextTypes.DEFAULT_TYPE) -
         )
     elif data.startswith("topup:"):
         amount = int(data.split(":", 1)[1])
-        pay_url = await create_checkout_payment(query.from_user.id, amount)
-        if not pay_url:
-            await query.edit_message_text(
-                f"⚠️ Checkout.uz to‘lov havolasini yaratib bo‘lmadi. Admin: {ADMIN_USERNAME}"
-            )
-            return
+        pay_url, is_api = await create_checkout_payment(query.from_user.id, amount)
         kb = InlineKeyboardMarkup([
             [InlineKeyboardButton(f"💳 {amount:,} so‘m to‘lash", url=pay_url)],
             [InlineKeyboardButton("⬅️ Yopish", callback_data="close_menu")],
         ])
+        note = (
+            "API orqali havola yaratildi."
+            if is_api
+            else f"To‘lovdan so‘ng chekni {ADMIN_USERNAME} ga yuboring."
+        )
         await query.edit_message_text(
-            f"💳 <b>{amount:,} so‘m</b> uchun Checkout.uz havolasi tayyor:",
+            f"💳 <b>{amount:,} so‘m</b> uchun Checkout.uz havolasi tayyor.\n{note}",
             parse_mode="HTML",
             reply_markup=kb,
         )
-    elif data == "pay:checkout_info":
-        await query.edit_message_text(
-            f"💳 Checkout.uz to‘lov havolasi hali sozlanmagan. Admin: {ADMIN_USERNAME}"
-        )
     elif data == "pay:stars":
         await query.edit_message_text(
-            f"⭐️ Telegram Stars hozircha test rejimida. Admin: {ADMIN_USERNAME}"
+            f"⭐️ Telegram Stars hozircha test rejimida. Yordam: {ADMIN_USERNAME}"
         )
     elif data == "guide:smm":
         await query.edit_message_text(
@@ -557,7 +556,7 @@ async def handle_callbacks(update: Update, context: ContextTypes.DEFAULT_TYPE) -
         )
     elif data == "guide:pay":
         await query.edit_message_text(
-            "📘 Balans → Checkout.uz → summani tanlang va to‘lovni yakunlang."
+            f"📘 Balans → Checkout.uz → summani tanlang va to‘lovni yakunlang. Yordam: {ADMIN_USERNAME}"
         )
 
 
