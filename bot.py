@@ -1,6 +1,7 @@
 import asyncio
 import hashlib
 import hmac
+import json
 import logging
 import os
 import aiohttp
@@ -34,12 +35,10 @@ if not ADMIN_USERNAME.startswith("@"):
     ADMIN_USERNAME = f"@{ADMIN_USERNAME}"
 PORT = int(os.environ.get("PORT", "10000"))
 
-# TopSMM / SMM API
+# TopSMM / SMM API (faqat saytdagi narx + 20% ustama)
 SMM_API_URL = os.environ.get("SMM_API_URL", "https://topsmm.uz/api/v2")
 SMM_API_KEY = os.environ.get("SMM_API_KEY", "")
-SMM_MARKUP_PCT = float(os.environ.get("SMM_MARKUP_PCT", "100"))
-SMM_MIN_RATE_1K = int(os.environ.get("SMM_MIN_RATE_1K", "5000"))
-SMM_RATE_PER_1K = int(os.environ.get("SMM_RATE_PER_1K", "15000"))
+SMM_MARKUP_PCT = 20.0
 
 # Virtual nomer (SMS) API
 SMS_API_URL = os.environ.get(
@@ -102,10 +101,7 @@ def sms_services_kb() -> InlineKeyboardMarkup:
             InlineKeyboardButton("Telegram", callback_data="sms_srv:tg"),
             InlineKeyboardButton("WhatsApp", callback_data="sms_srv:wa"),
         ],
-        [
-            InlineKeyboardButton("YouTube", callback_data="sms_srv:yt"),
-            InlineKeyboardButton("Google", callback_data="sms_srv:gg"),
-        ],
+        [InlineKeyboardButton("YouTube", callback_data="sms_srv:yt")],
         [InlineKeyboardButton("⬅️ Yopish", callback_data="close_menu")],
     ])
 
@@ -128,7 +124,9 @@ def balance_kb(user_id: int) -> InlineKeyboardMarkup:
     rows = []
     if CHECKOUT_API_URL and CHECKOUT_SECRET_KEY:
         rows.append([
-            InlineKeyboardButton("💳 Checkout.uz (Summa tanlash)", callback_data="pay:checkout_menu")
+            InlineKeyboardButton(
+                "💳 Checkout.uz (Summa tanlash)", callback_data="pay:checkout_menu"
+            )
         ])
     elif CHECKOUT_PAYMENT_LINK.startswith(("http://", "https://")):
         sep = "&" if "?" in CHECKOUT_PAYMENT_LINK else "?"
@@ -136,7 +134,9 @@ def balance_kb(user_id: int) -> InlineKeyboardMarkup:
         rows.append([InlineKeyboardButton("💳 Checkout.uz (Karta)", url=pay_url)])
     else:
         rows.append([
-            InlineKeyboardButton("💳 Checkout.uz sozlanmagan", callback_data="pay:checkout_info")
+            InlineKeyboardButton(
+                "💳 Checkout.uz sozlanmagan", callback_data="pay:checkout_info"
+            )
         ])
     rows.append([InlineKeyboardButton("⭐️ Telegram Stars", callback_data="pay:stars")])
     rows.append([InlineKeyboardButton("⬅️ Yopish", callback_data="close_menu")])
@@ -237,15 +237,14 @@ def select_balanced_services(all_services: list[dict], plat: str) -> list[dict]:
     return selected
 
 
-def calc_rate_1k(svc: dict) -> int:
+def calc_rate_1k(svc: dict) -> float | None:
     try:
         raw_rate = float(svc.get("rate", 0))
         if raw_rate > 0:
-            price = int(round(raw_rate * (1 + SMM_MARKUP_PCT / 100.0)))
-            return max(SMM_MIN_RATE_1K, price)
+            return round(raw_rate * (1.0 + SMM_MARKUP_PCT / 100.0), 2)
     except Exception:
         pass
-    return max(SMM_MIN_RATE_1K, SMM_RATE_PER_1K)
+    return None
 
 
 async def smm_create_order(service_id: str, link: str, quantity: int) -> dict:
@@ -309,7 +308,7 @@ async def admin_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         f"• Admin: <b>{ADMIN_USERNAME}</b>\n"
         f"• Foydalanuvchilar: <b>{len(balances)}</b>\n"
         f"• SMM API: <b>{'OK' if SMM_API_KEY else 'YO‘Q'}</b> (kesh: {len(services_cache)} xizmat)\n"
-        f"• Ustama: <b>{SMM_MARKUP_PCT}%</b> | Min: <b>{SMM_MIN_RATE_1K:,}/1k</b>\n"
+        f"• Ustama: <b>+{int(SMM_MARKUP_PCT)}%</b> (TopSMM narxidan)\n"
         f"• SMS API: <b>{'OK' if SMS_API_KEY else 'YO‘Q'}</b>\n"
         f"• Checkout.uz: <b>{'OK' if (CHECKOUT_SECRET_KEY and CHECKOUT_API_URL) else 'YO‘Q'}</b>",
         parse_mode="HTML",
@@ -350,10 +349,13 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
             return
         context.user_data["smm_link"] = msg
         context.user_data["smm_step"] = "qty"
-        rate_1k = int(context.user_data.get("smm_rate_1k", SMM_MIN_RATE_1K))
+        rate_1k = context.user_data.get("smm_rate_1k")
+        rate_text = (
+            f"<b>{rate_1k:,.2f} / 1000</b>" if rate_1k is not None else "TopSMM saytidan"
+        )
         await update.message.reply_text(
             "🔢 Miqdorni kiriting (masalan: <code>100</code>, <code>500</code>, <code>1000</code>)\n"
-            f"💵 Narx: <b>{rate_1k:,} so‘m / 1000 dona</b>",
+            f"💵 Narx (+20%): {rate_text}",
             parse_mode="HTML",
         )
         return
@@ -369,11 +371,18 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
         qty = int(msg)
         svc_id = str(context.user_data.get("smm_svc_id", ""))
         svc_name = str(context.user_data.get("smm_svc_name", "TopSMM xizmati"))
-        rate_1k = int(context.user_data.get("smm_rate_1k", SMM_MIN_RATE_1K))
+        rate_1k = context.user_data.get("smm_rate_1k")
         link = context.user_data.get("smm_link", "")
-        cost = max(1, (qty * rate_1k) // 1000)
-        bal = get_balance(user.id)
         context.user_data.pop("smm_step", None)
+
+        if rate_1k is None:
+            await update.message.reply_text(
+                "⚠️ Xizmat narxi TopSMM’dan olinmadi. Qaytadan tanlang."
+            )
+            return
+
+        cost = max(1, int(round((qty * float(rate_1k)) / 1000.0)))
+        bal = get_balance(user.id)
 
         if bal < cost:
             await update.message.reply_text(
@@ -462,31 +471,40 @@ async def handle_callbacks(update: Update, context: ContextTypes.DEFAULT_TYPE) -
             return
         rows = []
         for svc in items:
+            rate_1k = calc_rate_1k(svc)
+            if rate_1k is None:
+                continue
             sid = str(svc.get("service"))
             tag = "⭐️" if is_premium_service(svc) else "👤"
-            name = str(svc.get("name", "Xizmat"))[:28]
-            rate_1k = calc_rate_1k(svc)
+            name = str(svc.get("name", "Xizmat"))[:26]
             rows.append([
                 InlineKeyboardButton(
-                    f"{tag} {name} ({rate_1k:,}/1k)", callback_data=f"smm_svc:{sid}"
+                    f"{tag} {name} ({rate_1k:,.2f}/1k)", callback_data=f"smm_svc:{sid}"
                 )
             ])
+        if not rows:
+            await query.edit_message_text("⚠️ TopSMM’da narxi mavjud xizmat topilmadi.")
+            return
         rows.append([InlineKeyboardButton("⬅️ Yopish", callback_data="close_menu")])
         await query.edit_message_text(
-            f"🔥 <b>{plat.upper()}</b> — Oddiy (👤) va Premium (⭐️) xizmatlar:",
+            f"🔥 <b>{plat.upper()}</b> — Oddiy (👤) va Premium (⭐️) (+20%):",
             parse_mode="HTML",
             reply_markup=InlineKeyboardMarkup(rows),
         )
     elif data.startswith("smm_svc:"):
         sid = data.split(":", 1)[1]
         svc = next((s for s in services_cache if str(s.get("service")) == sid), {})
+        rate_1k = calc_rate_1k(svc)
+        if rate_1k is None:
+            await query.edit_message_text("⚠️ Xizmat narxi topilmadi.")
+            return
         context.user_data["smm_svc_id"] = sid
         context.user_data["smm_svc_name"] = str(svc.get("name", f"Service {sid}"))
-        context.user_data["smm_rate_1k"] = calc_rate_1k(svc)
+        context.user_data["smm_rate_1k"] = rate_1k
         context.user_data["smm_step"] = "link"
         await query.edit_message_text(
             f"🔥 <b>{context.user_data['smm_svc_name']}</b>\n"
-            f"💵 Narx: <b>{context.user_data['smm_rate_1k']:,} so‘m / 1000</b>\n"
+            f"💵 Narx (+20%): <b>{rate_1k:,.2f} / 1000</b>\n"
             "Havola (<code>https://...</code>) yoki <code>@username</code> yuboring:",
             parse_mode="HTML",
         )
@@ -535,7 +553,7 @@ async def handle_callbacks(update: Update, context: ContextTypes.DEFAULT_TYPE) -
         )
     elif data == "guide:sms":
         await query.edit_message_text(
-            "📘 Servisni tanlang (Telegram, WhatsApp, YouTube, Google) → nomer oling → SMS kodni kuting."
+            "📘 Servisni tanlang (Telegram, WhatsApp, YouTube) → nomer oling → SMS kodni kuting."
         )
     elif data == "guide:pay":
         await query.edit_message_text(
@@ -558,7 +576,6 @@ def make_checkout_webhook(tg_app: Application):
         if not verify_checkout_signature(raw_body, sig):
             return web.Response(status=401, text="Invalid signature")
         try:
-            import json
             payload = json.loads(raw_body.decode("utf-8"))
         except Exception:
             return web.Response(status=400, text="Invalid JSON")
