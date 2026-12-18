@@ -69,6 +69,9 @@ MAIN_MENU_BUTTONS = {
     "⚙️ Sozlamalar / Yordam",
 }
 
+MIN_TOPUP_UZS = 1000
+MAX_TOPUP_UZS = 50_000_000
+
 # Vaqtinchalik xotira
 balances: dict[int, int] = {}
 orders: dict[int, list[str]] = {}
@@ -77,6 +80,11 @@ services_cache: list[dict] = []
 
 def get_balance(user_id: int) -> int:
     return balances.get(user_id, 0)
+
+
+def clear_user_steps(context: ContextTypes.DEFAULT_TYPE) -> None:
+    context.user_data.pop("smm_step", None)
+    context.user_data.pop("topup_step", None)
 
 
 def main_menu() -> ReplyKeyboardMarkup:
@@ -120,6 +128,7 @@ def topup_amounts_kb() -> InlineKeyboardMarkup:
             InlineKeyboardButton("50 000 so‘m", callback_data="topup:50000"),
             InlineKeyboardButton("100 000 so‘m", callback_data="topup:100000"),
         ],
+        [InlineKeyboardButton("✍️ Boshqa summa", callback_data="topup:custom")],
         [InlineKeyboardButton("⬅️ Yopish", callback_data="close_menu")],
     ])
 
@@ -233,7 +242,6 @@ def select_balanced_services(all_services: list[dict], plat: str) -> list[dict]:
     ]
     normal = [s for s in plat_services if not is_premium_service(s)]
     premium = [s for s in plat_services if is_premium_service(s)]
-    # Oddiy (👤) xizmatlar birinchi, keyin Premium (⭐️)
     selected = normal[:6] + premium[:3]
     if not selected:
         selected = plat_services[:8]
@@ -289,8 +297,28 @@ async def sms_get_number(service_code: str, country: str = "0") -> str:
         return f"ERROR:{exc}"
 
 
+async def send_topup_link_message(
+    target_msg, user_id: int, amount: int
+) -> None:
+    pay_url, is_api = await create_checkout_payment(user_id, amount)
+    kb = InlineKeyboardMarkup([
+        [InlineKeyboardButton(f"💳 {amount:,} so‘m to‘lash", url=pay_url)],
+        [InlineKeyboardButton("⬅️ Yopish", callback_data="close_menu")],
+    ])
+    note = (
+        "API orqali havola yaratildi."
+        if is_api
+        else f"To‘lovdan so‘ng chekni {ADMIN_USERNAME} ga yuboring."
+    )
+    await target_msg.reply_text(
+        f"💳 <b>{amount:,} so‘m</b> uchun Checkout.uz havolasi tayyor.\n{note}",
+        parse_mode="HTML",
+        reply_markup=kb,
+    )
+
+
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    context.user_data.pop("smm_step", None)
+    clear_user_steps(context)
     user = update.effective_user
     bal = get_balance(user.id)
     await update.message.reply_text(
@@ -337,7 +365,26 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
     msg = (update.message.text or "").strip()
 
     if msg in MAIN_MENU_BUTTONS:
-        context.user_data.pop("smm_step", None)
+        clear_user_steps(context)
+
+    if context.user_data.get("topup_step") == "custom_amount":
+        cleaned = msg.replace(" ", "").replace(",", "")
+        if not cleaned.isdigit():
+            await update.message.reply_text(
+                "⚠️ Summani faqat raqam bilan kiriting (masalan: <code>25000</code>).",
+                parse_mode="HTML",
+            )
+            return
+        amount = int(cleaned)
+        if amount < MIN_TOPUP_UZS or amount > MAX_TOPUP_UZS:
+            await update.message.reply_text(
+                f"⚠️ Summa <b>{MIN_TOPUP_UZS:,}</b> dan <b>{MAX_TOPUP_UZS:,}</b> so‘mgacha bo‘lsin.",
+                parse_mode="HTML",
+            )
+            return
+        context.user_data.pop("topup_step", None)
+        await send_topup_link_message(update.message, user.id, amount)
+        return
 
     if context.user_data.get("smm_step") == "link":
         if not (
@@ -461,7 +508,7 @@ async def handle_callbacks(update: Update, context: ContextTypes.DEFAULT_TYPE) -
     data = query.data
 
     if data == "close_menu":
-        context.user_data.pop("smm_step", None)
+        clear_user_steps(context)
         await query.message.delete()
     elif data.startswith("smm_plat:"):
         plat = data.split(":", 1)[1]
@@ -521,9 +568,17 @@ async def handle_callbacks(update: Update, context: ContextTypes.DEFAULT_TYPE) -
         )
     elif data == "pay:checkout_menu":
         await query.edit_message_text(
-            "💳 <b>Checkout.uz</b> — balansni to‘ldirish summasini tanlang:",
+            "💳 <b>Checkout.uz</b> — balansni to‘ldirish summasini tanlang yoki o‘zingiz kiriting:",
             parse_mode="HTML",
             reply_markup=topup_amounts_kb(),
+        )
+    elif data == "topup:custom":
+        context.user_data.pop("smm_step", None)
+        context.user_data["topup_step"] = "custom_amount"
+        await query.edit_message_text(
+            f"✍️ To‘ldirmoqchi bo‘lgan summani kiriting (masalan: <code>25000</code>)\n"
+            f"Chegara: <b>{MIN_TOPUP_UZS:,}</b> – <b>{MAX_TOPUP_UZS:,} so‘m</b>",
+            parse_mode="HTML",
         )
     elif data.startswith("topup:"):
         amount = int(data.split(":", 1)[1])
@@ -556,7 +611,7 @@ async def handle_callbacks(update: Update, context: ContextTypes.DEFAULT_TYPE) -
         )
     elif data == "guide:pay":
         await query.edit_message_text(
-            f"📘 Balans → Checkout.uz → summani tanlang va to‘lovni yakunlang. Yordam: {ADMIN_USERNAME}"
+            f"📘 Balans → Checkout.uz → summani tanlang yoki boshqa summa kiriting. Yordam: {ADMIN_USERNAME}"
         )
 
 
