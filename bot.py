@@ -53,18 +53,17 @@ SMM_MARKUP_PCT = 20.0
 # Virtual nomer (agar alohida SMS API bo'lsa)
 SEEN_SMS_API_URL = clean_url(os.environ.get("SEEN_SMS_API_URL", ""), "")
 SEEN_SMS_API_KEY = os.environ.get("SEEN_SMS_API_KEY", "").strip()
-SMS_MARKUP_PCT = float(os.environ.get("SMS_MARKUP_PCT", "20"))
 SMS_SVC_TG = os.environ.get("SMS_SVC_TG", "tg").strip()
 SMS_SVC_WA = os.environ.get("SMS_SVC_WA", "wa").strip()
 SMS_SVC_YT = os.environ.get("SMS_SVC_YT", "yt").strip()
 
-# Tayyor Telegram ochilgan nomerlar narxi (so'm)
+# TG nomerlar narxi (so'm)
 TG_ACCOUNT_PRICE = int(os.environ.get("TG_ACCOUNT_PRICE", "25000"))
 
 MAIN_MENU_BUTTONS = {
     "🔥 Nakrutka (SMM)",
     "📱 Virtual nomer",
-    "📲 Tayyor TG nomerlar",
+    "📲 TG nomerlar",
     "💰 Balans",
     "📦 Buyurtmalarim",
     "📘 Qo‘llanma",
@@ -153,7 +152,7 @@ def clear_user_steps(context: ContextTypes.DEFAULT_TYPE) -> None:
 def main_menu() -> ReplyKeyboardMarkup:
     keyboard = [
         [KeyboardButton("🔥 Nakrutka (SMM)"), KeyboardButton("📱 Virtual nomer")],
-        [KeyboardButton("📲 Tayyor TG nomerlar"), KeyboardButton("💰 Balans")],
+        [KeyboardButton("📲 TG nomerlar"), KeyboardButton("💰 Balans")],
         [KeyboardButton("📦 Buyurtmalarim"), KeyboardButton("📘 Qo‘llanma")],
         [KeyboardButton("⚙️ Sozlamalar / Yordam")],
     ]
@@ -208,7 +207,7 @@ def guide_kb() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup([
         [
             InlineKeyboardButton("🔥 SMM qo‘llanma", callback_data="guide:smm"),
-            InlineKeyboardButton("📲 Tayyor TG nomer", callback_data="guide:tgacc"),
+            InlineKeyboardButton("📲 TG nomerlar", callback_data="guide:tgacc"),
         ],
         [InlineKeyboardButton("⬅️ Yopish", callback_data="close_menu")],
     ])
@@ -322,7 +321,7 @@ async def admin_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         f"• Admin: <b>{ADMIN_USERNAME}</b>\n"
         f"• TopSMM API: <b>{'OK' if SMM_API_KEY else 'YO‘Q'}</b>\n"
         f"• SMS API: <b>{'OK' if (SEEN_SMS_API_KEY and SEEN_SMS_API_URL) else 'YO‘Q'}</b>\n"
-        f"• Tayyor TG nomerlar: <b>{free_cnt}</b> bo‘sh | <b>{sold_cnt}</b> sotilgan\n"
+        f"• TG nomerlar: <b>{free_cnt}</b> bo‘sh | <b>{sold_cnt}</b> sotilgan\n"
         "• Buyruqlar: <code>/addbal id summa</code>, <code>/addtg +99890... | izoh</code>",
         parse_mode="HTML",
     )
@@ -363,7 +362,7 @@ async def addtg_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     )
     db.commit()
     await update.message.reply_text(
-        f"✅ Tayyor TG nomer qo‘shildi: <code>{phone}</code>", parse_mode="HTML"
+        f"✅ TG nomer qo‘shildi: <code>{phone}</code>", parse_mode="HTML"
     )
 
 
@@ -457,12 +456,12 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
             parse_mode="HTML",
             reply_markup=sms_services_kb(),
         )
-    elif msg == "📲 Tayyor TG nomerlar":
+    elif msg == "📲 TG nomerlar":
         free_cnt = db.execute(
             "SELECT COUNT(*) FROM tg_accounts WHERE status = 'FREE'"
         ).fetchone()[0]
         await update.message.reply_text(
-            "📲 <b>Tayyor Telegram ochilgan nomerlar</b>\n"
+            "📲 <b>TG nomerlar</b>\n"
             f"• Mavjud: <b>{free_cnt} ta</b>\n"
             f"• Narxi: <b>{TG_ACCOUNT_PRICE:,} so‘m</b>",
             parse_mode="HTML",
@@ -521,7 +520,7 @@ async def handle_callbacks(update: Update, context: ContextTypes.DEFAULT_TYPE) -
         if not SEEN_SMS_API_KEY or not SEEN_SMS_API_URL:
             await query.edit_message_text(
                 "⚠️ Virtual nomer uchun alohida SMS API hali ulanmagan.\n"
-                "Tayyor Telegram ochilgan nomerlar uchun <b>📲 Tayyor TG nomerlar</b> bo‘limidan foydalaning.",
+                "<b>📲 TG nomerlar</b> bo‘limidan foydalaning.",
                 parse_mode="HTML",
                 reply_markup=sms_countries_kb(srv),
             )
@@ -557,7 +556,7 @@ async def handle_callbacks(update: Update, context: ContextTypes.DEFAULT_TYPE) -
             "SELECT id, phone, note FROM tg_accounts WHERE status = 'FREE' ORDER BY id ASC LIMIT 1"
         ).fetchone()
         if not row:
-            await query.edit_message_text("⚠️ Hozircha bo‘sh tayyor TG nomer qolmagan.")
+            await query.edit_message_text("⚠️ Hozircha bo‘sh TG nomer qolmagan.")
             return
         acc_id, phone, note = row
         set_balance(user_id, bal - TG_ACCOUNT_PRICE)
@@ -568,7 +567,7 @@ async def handle_callbacks(update: Update, context: ContextTypes.DEFAULT_TYPE) -
         db.commit()
         note_line = f"\n• Ma’lumot: <code>{note}</code>" if note else ""
         await query.edit_message_text(
-            f"✅ <b>Tayyor TG nomer berildi!</b>\n• Nomer: <code>{phone}</code>{note_line}\n• Yechildi: <b>{TG_ACCOUNT_PRICE:,} so‘m</b>",
+            f"✅ <b>TG nomer berildi!</b>\n• Nomer: <code>{phone}</code>{note_line}\n• Yechildi: <b>{TG_ACCOUNT_PRICE:,} so‘m</b>",
             parse_mode="HTML",
         )
     elif data.startswith("smm_plat:"):
