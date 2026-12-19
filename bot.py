@@ -57,8 +57,12 @@ VAKSMS_API_KEY = os.environ.get("VAKSMS_API_KEY", "").strip()
 SMS_MARKUP_PCT = float(os.environ.get("SMS_MARKUP_PCT", "20"))
 VAKSMS_TG_PRICE = int(os.environ.get("VAKSMS_TG_PRICE", "25000"))
 
-# To'lov: Checkout.uz API v1 (/create_payment + webhook)
+# To'lov: Checkout.uz API v1 (/create_payment + /status_payment + webhook)
 CHECKOUT_API_URL = clean_url(os.environ.get("CHECKOUT_API_URL", ""), "")
+CHECKOUT_STATUS_URL = clean_url(
+    os.environ.get("CHECKOUT_STATUS_URL", ""),
+    "https://checkout.uz/api/v1/status_payment",
+)
 CHECKOUT_API_KEY = os.environ.get("CHECKOUT_API_KEY", "").strip()
 CHECKOUT_SHOP_ID = os.environ.get("CHECKOUT_SHOP_ID", "").strip().lstrip("#")
 CHECKOUT_PAY_URL = clean_url(os.environ.get("CHECKOUT_PAY_URL", ""), "")
@@ -339,6 +343,44 @@ async def checkout_create_invoice(
     return None, None, "CHECKOUT_API_KEY yoki CHECKOUT_SHOP_ID sozlanmagan", {}
 
 
+async def checkout_check_status(invoice_id: str) -> tuple[bool, int, str]:
+    if not CHECKOUT_API_KEY:
+        return False, 0, "CHECKOUT_API_KEY yo‘q"
+    headers = {
+        "Authorization": f"Bearer {CHECKOUT_API_KEY}",
+        "Content-Type": "application/json",
+    }
+    payload = {"uuid": invoice_id, "invoice_id": invoice_id}
+    try:
+        async with aiohttp.ClientSession() as session:
+            async with session.post(
+                CHECKOUT_STATUS_URL, json=payload, headers=headers, timeout=20
+            ) as resp:
+                text = (await resp.text()).strip()
+                logger.info("Checkout status_payment=%s body=%s", resp.status, text[:400])
+                data = json.loads(text) if text else {}
+    except Exception as exc:
+        return False, 0, str(exc)
+
+    if not isinstance(data, dict):
+        return False, 0, "Noto‘g‘ri javob"
+    payment = data.get("payment") if isinstance(data.get("payment"), dict) else {}
+    status = str(
+        data.get("status")
+        or payment.get("_status")
+        or payment.get("status")
+        or ""
+    ).lower()
+    raw_amt = payment.get("_amount") or payment.get("amount") or data.get("amount") or 0
+    try:
+        amt = int(float(raw_amt))
+    except Exception:
+        amt = 0
+    if status in ("paid", "success", "completed", "done", "confirmed"):
+        return True, amt, status
+    return False, amt, status or "pending"
+
+
 def mark_payment_paid(invoice_id: str) -> tuple[bool, int, int]:
     row = db.execute(
         "SELECT user_id, amount, status FROM payments WHERE invoice_id = ?",
@@ -585,6 +627,12 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
         if method_row_2:
             kb_rows.append(method_row_2)
 
+        if inv_id and CHECKOUT_API_KEY:
+            kb_rows.append([
+                InlineKeyboardButton(
+                    "🔄 To‘lovni tekshirish", callback_data=f"pay_chk:{inv_id}"
+                )
+            ])
         kb_rows.append([InlineKeyboardButton("⬅️ Yopish", callback_data="close_menu")])
 
         extra = (
@@ -738,6 +786,42 @@ async def handle_callbacks(update: Update, context: ContextTypes.DEFAULT_TYPE) -
             f"💳 To‘ldirmoqchi bo‘lgan summani kiriting (kamida <b>{CHECKOUT_MIN_AMOUNT:,} so‘m</b>):",
             parse_mode="HTML",
         )
+    elif data.startswith("pay_chk:"):
+        inv_id = data.split(":", 1)[1]
+        row = db.execute(
+            "SELECT user_id, amount, status FROM payments WHERE invoice_id = ? AND user_id = ?",
+            (inv_id, user_id),
+        ).fetchone()
+        if not row:
+            await query.edit_message_text("⚠️ Hisob topilmadi.")
+            return
+        uid, amt, st = int(row[0]), int(row[1]), str(row[2])
+        if st == "PAID":
+            await query.edit_message_text(
+                f"✅ Bu hisob allaqachon tasdiqlangan (<b>{amt:,} so‘m</b>).",
+                parse_mode="HTML",
+            )
+            return
+        paid, api_amt, api_status = await checkout_check_status(inv_id)
+        if paid:
+            credit_amt = api_amt if api_amt > 0 else amt
+            credited, _, _ = mark_payment_paid(inv_id)
+            if not credited:
+                set_balance(uid, get_balance(uid) + credit_amt)
+                db.execute(
+                    "UPDATE payments SET status = 'PAID', paid_at = ? WHERE invoice_id = ?",
+                    (int(time.time()), inv_id),
+                )
+                db.commit()
+            await query.edit_message_text(
+                f"✅ To‘lov tasdiqlandi! Balansga <b>{credit_amt:,} so‘m</b> qo‘shildi.",
+                parse_mode="HTML",
+            )
+        else:
+            await query.edit_message_text(
+                f"⏳ Holat: <code>{api_status}</code>. Birozdan so‘ng yana bosing.",
+                parse_mode="HTML",
+            )
     elif data == "sms_back":
         await query.edit_message_text(
             "📱 <b>Virtual nomer (Vak-SMS)</b>\nServisni tanlang (Telegram, WhatsApp, YouTube):",
@@ -887,65 +971,88 @@ async def handle_callbacks(update: Update, context: ContextTypes.DEFAULT_TYPE) -
 
 
 async def checkout_webhook(request: web.Request) -> web.Response:
+    raw_body = await request.text()
+    logger.info("Checkout webhook headers=%s body=%s", dict(request.headers), raw_body[:600])
+
     if CHECKOUT_WEBHOOK_SECRET:
         provided = (
             request.headers.get("X-Webhook-Secret")
+            or request.headers.get("X-Checkout-Secret")
             or request.headers.get("Authorization", "").replace("Bearer ", "")
         ).strip()
         if provided != CHECKOUT_WEBHOOK_SECRET:
             return web.json_response({"ok": False, "error": "unauthorized"}, status=401)
+
     try:
-        payload = await request.json()
+        payload = json.loads(raw_body) if raw_body.strip() else {}
     except Exception:
         return web.json_response({"ok": False, "error": "invalid json"}, status=400)
 
+    if not isinstance(payload, dict):
+        return web.json_response({"ok": False, "error": "invalid payload"}, status=400)
+
     payment = payload.get("payment") if isinstance(payload.get("payment"), dict) else {}
+    data_obj = payload.get("data") if isinstance(payload.get("data"), dict) else {}
+
     status = str(
         payload.get("status")
         or payment.get("_status")
         or payment.get("status")
+        or data_obj.get("status")
         or ""
     ).lower()
-    if status not in ("paid", "success", "completed"):
-        return web.json_response({"ok": True, "credited": False})
 
-    inv_id = str(
-        payload.get("invoice_id")
-        or payload.get("order_id")
-        or payload.get("uuid")
-        or payload.get("_uuid")
-        or payload.get("payment_id")
-        or payment.get("_uuid")
-        or payment.get("uuid")
-        or payment.get("_id")
-        or ""
-    ).strip()
-    user_id = payload.get("user_id")
-    amount = payload.get("amount") or payment.get("_amount") or payment.get("amount")
+    paid_flag = payload.get("paid") is True or data_obj.get("paid") is True
+    if not paid_flag and status not in ("paid", "success", "completed", "done", "confirmed"):
+        return web.json_response({"ok": True, "credited": False, "status": status})
 
-    if inv_id:
+    candidates = [
+        payload.get("invoice_id"),
+        payload.get("order_id"),
+        payload.get("uuid"),
+        payload.get("_uuid"),
+        payload.get("payment_id"),
+        payment.get("_uuid"),
+        payment.get("uuid"),
+        payment.get("_id"),
+        payment.get("id"),
+        data_obj.get("uuid"),
+        data_obj.get("invoice_id"),
+    ]
+    inv_ids = [str(c).strip() for c in candidates if c is not None and str(c).strip()]
+
+    for inv_id in inv_ids:
         credited, _, _ = mark_payment_paid(inv_id)
         if credited:
-            return web.json_response({"ok": True, "credited": True})
+            return web.json_response({"ok": True, "credited": True, "invoice_id": inv_id})
 
-    if user_id and amount and inv_id:
+    user_id = payload.get("user_id") or data_obj.get("user_id")
+    amount = (
+        payload.get("amount")
+        or payment.get("_amount")
+        or payment.get("amount")
+        or data_obj.get("amount")
+    )
+    primary_id = inv_ids[0] if inv_ids else ""
+
+    if user_id and amount and primary_id:
         try:
             uid = int(user_id)
             amt = int(float(amount))
         except Exception:
-            return web.json_response({"ok": False, "error": "invalid payload"}, status=400)
+            return web.json_response({"ok": False, "error": "invalid amount/user_id"}, status=400)
         if amt > 0:
             now = int(time.time())
             cur = db.execute(
                 "INSERT OR IGNORE INTO payments (invoice_id, user_id, amount, status, created_at, paid_at) VALUES (?, ?, ?, 'PAID', ?, ?)",
-                (inv_id, uid, amt, now, now),
+                (primary_id, uid, amt, now, now),
             )
             if cur.rowcount > 0:
                 set_balance(uid, get_balance(uid) + amt)
                 db.commit()
-                return web.json_response({"ok": True, "credited": True})
+                return web.json_response({"ok": True, "credited": True, "invoice_id": primary_id})
 
-    return web.json_response({"ok": True, "credited": False})
+    return web.json_response({"ok": True, "credited": False, "seen_ids": inv_ids})
 
 
 async def health_handler(request: web.Request) -> web.Response:
