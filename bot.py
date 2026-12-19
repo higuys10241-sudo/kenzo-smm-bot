@@ -1,4 +1,5 @@
 import asyncio
+import json
 import logging
 import os
 import re
@@ -56,14 +57,15 @@ VAKSMS_API_KEY = os.environ.get("VAKSMS_API_KEY", "").strip()
 SMS_MARKUP_PCT = float(os.environ.get("SMS_MARKUP_PCT", "20"))
 VAKSMS_TG_PRICE = int(os.environ.get("VAKSMS_TG_PRICE", "25000"))
 
-# To'lov: Checkout.uz (Kassa ID + shablon/URL + webhook)
+# To'lov: Checkout.uz API v1 (/create_payment + webhook)
 CHECKOUT_API_URL = clean_url(os.environ.get("CHECKOUT_API_URL", ""), "")
 CHECKOUT_API_KEY = os.environ.get("CHECKOUT_API_KEY", "").strip()
 CHECKOUT_SHOP_ID = os.environ.get("CHECKOUT_SHOP_ID", "").strip().lstrip("#")
 CHECKOUT_PAY_URL = clean_url(os.environ.get("CHECKOUT_PAY_URL", ""), "")
 CHECKOUT_PAY_TEMPLATE = os.environ.get("CHECKOUT_PAY_TEMPLATE", "").strip()
+CHECKOUT_WEBHOOK_URL = clean_url(os.environ.get("CHECKOUT_WEBHOOK_URL", ""), "")
 CHECKOUT_WEBHOOK_SECRET = os.environ.get("CHECKOUT_WEBHOOK_SECRET", "").strip()
-CHECKOUT_MIN_AMOUNT = int(os.environ.get("CHECKOUT_MIN_AMOUNT", "5000"))
+CHECKOUT_MIN_AMOUNT = int(os.environ.get("CHECKOUT_MIN_AMOUNT", "1000"))
 
 MAIN_MENU_BUTTONS = {
     "🔥 Nakrutka (SMM)",
@@ -236,58 +238,105 @@ def guide_kb() -> InlineKeyboardMarkup:
 
 def build_checkout_url(user_id: int, amount: int, invoice_id: str) -> str | None:
     if CHECKOUT_PAY_TEMPLATE:
-        return CHECKOUT_PAY_TEMPLATE.format(
-            shop_id=CHECKOUT_SHOP_ID,
-            amount=amount,
-            order_id=invoice_id,
-            user_id=user_id,
-        )
+        url = CHECKOUT_PAY_TEMPLATE
+        replacements = {
+            "{shop_id}": CHECKOUT_SHOP_ID,
+            "{amount}": str(amount),
+            "{order_id}": invoice_id,
+            "{invoice_id}": invoice_id,
+            "{user_id}": str(user_id),
+        }
+        for k, v in replacements.items():
+            url = url.replace(k, v)
+        if url.startswith(("http://", "https://")):
+            return url
     if CHECKOUT_PAY_URL:
         sep = "&" if "?" in CHECKOUT_PAY_URL else "?"
         return f"{CHECKOUT_PAY_URL}{sep}user_id={user_id}&amount={amount}&order_id={invoice_id}"
-    if CHECKOUT_SHOP_ID:
-        return (
-            f"https://checkout.uz/pay/{CHECKOUT_SHOP_ID}"
-            f"?amount={amount}&order_id={invoice_id}&user_id={user_id}"
-        )
     return None
 
 
-async def checkout_create_invoice(user_id: int, amount: int) -> tuple[str | None, str | None, str]:
+async def checkout_create_invoice(
+    user_id: int, amount: int
+) -> tuple[str | None, str | None, str, dict[str, str]]:
     order_id = f"kenzo_{user_id}_{int(time.time())}"
     if CHECKOUT_API_URL and CHECKOUT_API_KEY:
         payload = {
-            "order_id": order_id,
             "amount": amount,
-            "currency": "UZS",
-            "user_id": user_id,
-            "shop_id": CHECKOUT_SHOP_ID,
+            "description": f"order_id:{order_id} | user_id:{user_id}",
         }
-        headers = {"Authorization": f"Bearer {CHECKOUT_API_KEY}"}
+        if CHECKOUT_WEBHOOK_URL:
+            payload["webhook_url"] = CHECKOUT_WEBHOOK_URL
+        headers = {
+            "Authorization": f"Bearer {CHECKOUT_API_KEY}",
+            "Content-Type": "application/json",
+        }
         try:
             async with aiohttp.ClientSession() as session:
                 async with session.post(
                     CHECKOUT_API_URL, json=payload, headers=headers, timeout=25
                 ) as resp:
-                    text = await resp.text()
-                    logger.info("Checkout status=%s body=%s", resp.status, text[:300])
-                    data = await resp.json(content_type=None)
+                    text = (await resp.text()).strip()
+                    logger.info("Checkout status=%s body=%s", resp.status, text[:400])
+                    if not text:
+                        return None, None, f"HTTP {resp.status} (bo‘sh javob)", {}
+                    try:
+                        data = json.loads(text)
+                    except Exception:
+                        return None, None, f"HTTP {resp.status}: JSON emas ({text[:120]})", {}
+
                     if isinstance(data, dict):
-                        inv_id = str(data.get("invoice_id") or data.get("id") or order_id)
-                        pay_url = data.get("pay_url") or data.get("payment_url") or data.get("url")
+                        payment = (
+                            data.get("payment")
+                            if isinstance(data.get("payment"), dict)
+                            else {}
+                        )
+                        status_val = str(data.get("status", "")).lower()
+
+                        inv_id = str(
+                            payment.get("_uuid")
+                            or payment.get("uuid")
+                            or payment.get("_id")
+                            or payment.get("id")
+                            or data.get("invoice_id")
+                            or data.get("payment_id")
+                            or data.get("id")
+                            or order_id
+                        )
+                        pay_url = (
+                            payment.get("_url")
+                            or payment.get("url")
+                            or payment.get("pay_url")
+                            or payment.get("payment_url")
+                            or data.get("pay_url")
+                            or data.get("payment_url")
+                            or data.get("url")
+                            or data.get("checkout_url")
+                        )
+
+                        raw_via = payment.get("_pay_via") or payment.get("pay_via") or {}
+                        pay_via: dict[str, str] = {}
+                        if isinstance(raw_via, dict):
+                            for key in ("click", "payme", "paynet", "via_card"):
+                                val = raw_via.get(key)
+                                if isinstance(val, str) and val.startswith(("http://", "https://")):
+                                    pay_via[key] = val
+
+                        if pay_url and status_val in ("", "ok", "success", "created"):
+                            return inv_id, str(pay_url), "OK", pay_via
                         if pay_url:
-                            return inv_id, str(pay_url), "OK"
-                        return None, None, str(data.get("error") or data.get("message") or data)
+                            return inv_id, str(pay_url), "OK", pay_via
+                        return None, None, str(data.get("error") or data.get("message") or data), {}
         except Exception as exc:
             logger.exception("Checkout create xatosi")
-            return None, None, str(exc)
+            return None, None, str(exc), {}
 
     pay_url = build_checkout_url(user_id, amount, order_id)
     if pay_url:
-        return order_id, pay_url, "OK"
+        return order_id, pay_url, "OK", {}
     if CHECKOUT_API_KEY or CHECKOUT_SHOP_ID:
-        return order_id, None, "WEBHOOK_ONLY"
-    return None, None, "CHECKOUT_API_KEY yoki CHECKOUT_SHOP_ID sozlanmagan"
+        return order_id, None, "WEBHOOK_ONLY", {}
+    return None, None, "CHECKOUT_API_KEY yoki CHECKOUT_SHOP_ID sozlanmagan", {}
 
 
 def mark_payment_paid(invoice_id: str) -> tuple[bool, int, int]:
@@ -492,7 +541,16 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
             return
         amount = int(msg)
         context.user_data.pop("pay_step", None)
-        inv_id, pay_url, info = await checkout_create_invoice(user.id, amount)
+        try:
+            inv_id, pay_url, info, pay_via = await checkout_create_invoice(user.id, amount)
+        except Exception as exc:
+            logger.exception("checkout_create_invoice xatosi")
+            await update.message.reply_text(
+                f"⚠️ Hisob yaratishda xato: <code>{exc}</code>",
+                parse_mode="HTML",
+            )
+            return
+
         if not inv_id and info != "WEBHOOK_ONLY":
             await update.message.reply_text(
                 f"⚠️ Checkout.uz hisob yaratmadi: <code>{info}</code>",
@@ -504,13 +562,34 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
             (inv_id, user.id, amount, int(time.time())),
         )
         db.commit()
+
         kb_rows = []
         if pay_url:
-            kb_rows.append([InlineKeyboardButton("🌐 To‘lovga o‘tish", url=pay_url)])
+            kb_rows.append([InlineKeyboardButton("🌐 Umumiy to‘lov sahifasi", url=pay_url)])
+
+        method_row = []
+        if pay_via.get("click"):
+            method_row.append(InlineKeyboardButton("Click", url=pay_via["click"]))
+        if pay_via.get("payme"):
+            method_row.append(InlineKeyboardButton("Payme", url=pay_via["payme"]))
+        if method_row:
+            kb_rows.append(method_row)
+
+        method_row_2 = []
+        if pay_via.get("paynet"):
+            method_row_2.append(InlineKeyboardButton("Paynet", url=pay_via["paynet"]))
+        if pay_via.get("via_card"):
+            method_row_2.append(
+                InlineKeyboardButton("Humo / Uzcard", url=pay_via["via_card"])
+            )
+        if method_row_2:
+            kb_rows.append(method_row_2)
+
         kb_rows.append([InlineKeyboardButton("⬅️ Yopish", callback_data="close_menu")])
+
         extra = (
             "\n<i>Kassada to‘g‘ridan-to‘g‘ri havola berilmagan; webhook orqali tasdiqlanadi.</i>"
-            if not pay_url
+            if not pay_url and not pay_via
             else ""
         )
         shop_line = f"\n• Kassa ID: <code>#{CHECKOUT_SHOP_ID}</code>" if CHECKOUT_SHOP_ID else ""
@@ -820,13 +899,29 @@ async def checkout_webhook(request: web.Request) -> web.Response:
     except Exception:
         return web.json_response({"ok": False, "error": "invalid json"}, status=400)
 
-    status = str(payload.get("status", "")).lower()
+    payment = payload.get("payment") if isinstance(payload.get("payment"), dict) else {}
+    status = str(
+        payload.get("status")
+        or payment.get("_status")
+        or payment.get("status")
+        or ""
+    ).lower()
     if status not in ("paid", "success", "completed"):
         return web.json_response({"ok": True, "credited": False})
 
-    inv_id = str(payload.get("invoice_id") or payload.get("order_id") or "").strip()
+    inv_id = str(
+        payload.get("invoice_id")
+        or payload.get("order_id")
+        or payload.get("uuid")
+        or payload.get("_uuid")
+        or payload.get("payment_id")
+        or payment.get("_uuid")
+        or payment.get("uuid")
+        or payment.get("_id")
+        or ""
+    ).strip()
     user_id = payload.get("user_id")
-    amount = payload.get("amount")
+    amount = payload.get("amount") or payment.get("_amount") or payment.get("amount")
 
     if inv_id:
         credited, _, _ = mark_payment_paid(inv_id)
