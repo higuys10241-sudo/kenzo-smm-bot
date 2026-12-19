@@ -50,13 +50,28 @@ SMM_API_URL = clean_url(os.environ.get("SMM_API_URL", ""), "https://topsmm.uz/ap
 SMM_API_KEY = os.environ.get("SMM_API_KEY", "").strip()
 SMM_MARKUP_PCT = 20.0
 
-# Seen.uz / SeenSMS Virtual nomer API
+# Seen.uz / SeenSMS Virtual nomer API (handler_api.php ishlatilmaydi)
 SEEN_SMS_API_URL = clean_url(
     os.environ.get("SEEN_SMS_API_URL", ""), "https://seensms.uz/api/v1"
 )
 SEEN_SMS_API_KEY = os.environ.get("SEEN_SMS_API_KEY", "").strip()
 SMS_MARKUP_PCT = float(os.environ.get("SMS_MARKUP_PCT", "20"))
+SMS_SVC_TG = os.environ.get("SMS_SVC_TG", "tg").strip()
+SMS_SVC_WA = os.environ.get("SMS_SVC_WA", "wa").strip()
 SMS_SVC_YT = os.environ.get("SMS_SVC_YT", "yt").strip()
+
+SMS_SERVICE_MAP = {
+    "tg": SMS_SVC_TG,
+    "wa": SMS_SVC_WA,
+    "yt": SMS_SVC_YT,
+}
+
+SMS_COUNTRY_MAP = {
+    "175": os.environ.get("SMS_CN_UZ", "175").strip(),
+    "0": os.environ.get("SMS_CN_RU", "0").strip(),
+    "6": os.environ.get("SMS_CN_ID", "6").strip(),
+    "187": os.environ.get("SMS_CN_US", "187").strip(),
+}
 
 MAIN_MENU_BUTTONS = {
     "🔥 Nakrutka (SMM)",
@@ -215,17 +230,22 @@ async def seen_sms_post(payload: dict) -> dict:
 
 
 def resolve_sms_service(service_code: str) -> str:
-    return SMS_SVC_YT if service_code == "yt" else service_code
+    return SMS_SERVICE_MAP.get(service_code, service_code)
+
+
+def resolve_sms_country(country: str) -> str:
+    return SMS_COUNTRY_MAP.get(country, country)
 
 
 async def seen_get_number(
     service_code: str, country: str
 ) -> tuple[str | None, str | None, float, str]:
     api_service = resolve_sms_service(service_code)
+    api_country = resolve_sms_country(country)
     res = await seen_sms_post({
         "action": "numbers_get",
         "service": api_service,
-        "country": country,
+        "country": api_country,
     })
     if "error" in res:
         return None, None, 0.0, str(res["error"])
@@ -340,7 +360,7 @@ async def admin_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         f"• Admin: <b>{ADMIN_USERNAME}</b>\n"
         f"• SMM API: <b>{'OK' if SMM_API_KEY else 'YO‘Q'}</b>\n"
         f"• Seen.uz SMS API: <b>{'OK' if SEEN_SMS_API_KEY else 'YO‘Q'}</b>\n"
-        f"• YT kodi: <code>{SMS_SVC_YT}</code>",
+        f"• TG / WA / YT kodlari: <code>{SMS_SVC_TG}</code> / <code>{SMS_SVC_WA}</code> / <code>{SMS_SVC_YT}</code>",
         parse_mode="HTML",
     )
 
