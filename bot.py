@@ -269,6 +269,41 @@ def build_checkout_url(user_id: int, amount: int, invoice_id: str) -> str | None
     return None
 
 
+def _is_paid_payload(data: dict) -> tuple[bool, int, str]:
+    data_obj = data.get("data") if isinstance(data.get("data"), dict) else {}
+    payment = data.get("payment") if isinstance(data.get("payment"), dict) else {}
+
+    tx_status = str(
+        data_obj.get("status")
+        or payment.get("_status")
+        or payment.get("status")
+        or ""
+    ).lower()
+
+    paid_at_val = data_obj.get("paid_at") if "paid_at" in data_obj else payment.get("paid_at")
+    has_paid_at = paid_at_val not in (None, "", 0, "0", "null")
+
+    raw_amt = (
+        data_obj.get("amount")
+        or payment.get("_amount")
+        or payment.get("amount")
+        or data.get("amount")
+        or 0
+    )
+    try:
+        amt = int(float(raw_amt))
+    except Exception:
+        amt = 0
+
+    if tx_status in ("pending", "waiting", "created", "new", "cancel", "cancelled", "failed", "expired"):
+        return False, amt, tx_status
+
+    if tx_status in ("paid", "completed", "done", "confirmed") and has_paid_at:
+        return True, amt, tx_status
+
+    return False, amt, tx_status or "pending"
+
+
 async def checkout_create_invoice(
     user_id: int, amount: int
 ) -> tuple[str | None, str | None, str, dict[str, str]]:
@@ -299,15 +334,21 @@ async def checkout_create_invoice(
                         return None, None, f"HTTP {resp.status}: JSON emas ({text[:120]})", {}
 
                     if isinstance(data, dict):
+                        data_obj = (
+                            data.get("data")
+                            if isinstance(data.get("data"), dict)
+                            else {}
+                        )
                         payment = (
                             data.get("payment")
                             if isinstance(data.get("payment"), dict)
                             else {}
                         )
-                        status_val = str(data.get("status", "")).lower()
 
                         inv_id = str(
-                            payment.get("_uuid")
+                            data_obj.get("id")
+                            or data_obj.get("uuid")
+                            or payment.get("_uuid")
                             or payment.get("uuid")
                             or payment.get("_id")
                             or payment.get("id")
@@ -317,7 +358,11 @@ async def checkout_create_invoice(
                             or order_id
                         )
                         pay_url = (
-                            payment.get("_url")
+                            data_obj.get("url")
+                            or data_obj.get("pay_url")
+                            or data_obj.get("payment_url")
+                            or data_obj.get("checkout_url")
+                            or payment.get("_url")
                             or payment.get("url")
                             or payment.get("pay_url")
                             or payment.get("payment_url")
@@ -327,7 +372,12 @@ async def checkout_create_invoice(
                             or data.get("checkout_url")
                         )
 
-                        raw_via = payment.get("_pay_via") or payment.get("pay_via") or {}
+                        raw_via = (
+                            data_obj.get("pay_via")
+                            or payment.get("_pay_via")
+                            or payment.get("pay_via")
+                            or {}
+                        )
                         pay_via: dict[str, str] = {}
                         if isinstance(raw_via, dict):
                             for key in ("click", "payme", "paynet", "via_card"):
@@ -335,10 +385,8 @@ async def checkout_create_invoice(
                                 if isinstance(val, str) and val.startswith(("http://", "https://")):
                                     pay_via[key] = val
 
-                        if pay_url and status_val in ("", "ok", "success", "created"):
-                            return inv_id, str(pay_url), "OK", pay_via
-                        if pay_url:
-                            return inv_id, str(pay_url), "OK", pay_via
+                        if inv_id:
+                            return inv_id, str(pay_url) if pay_url else None, "OK", pay_via
                         return None, None, str(data.get("error") or data.get("message") or data), {}
         except Exception as exc:
             logger.exception("Checkout create xatosi")
@@ -359,7 +407,7 @@ async def checkout_check_status(invoice_id: str) -> tuple[bool, int, str]:
         "Authorization": f"Bearer {CHECKOUT_API_KEY}",
         "Content-Type": "application/json",
     }
-    payload = {"uuid": invoice_id, "invoice_id": invoice_id}
+    payload = {"id": invoice_id, "uuid": invoice_id, "invoice_id": invoice_id}
     try:
         async with aiohttp.ClientSession() as session:
             async with session.post(
@@ -373,21 +421,7 @@ async def checkout_check_status(invoice_id: str) -> tuple[bool, int, str]:
 
     if not isinstance(data, dict):
         return False, 0, "Noto‘g‘ri javob"
-    payment = data.get("payment") if isinstance(data.get("payment"), dict) else {}
-    status = str(
-        data.get("status")
-        or payment.get("_status")
-        or payment.get("status")
-        or ""
-    ).lower()
-    raw_amt = payment.get("_amount") or payment.get("amount") or data.get("amount") or 0
-    try:
-        amt = int(float(raw_amt))
-    except Exception:
-        amt = 0
-    if status in ("paid", "success", "completed", "done", "confirmed"):
-        return True, amt, status
-    return False, amt, status or "pending"
+    return _is_paid_payload(data)
 
 
 def mark_payment_paid(invoice_id: str, ext_id: str | None = None) -> tuple[bool, int, int]:
@@ -675,16 +709,16 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
         kb_rows.append([InlineKeyboardButton("⬅️ Yopish", callback_data="close_menu")])
 
         extra = (
-            "\n<i>Kassada to‘g‘ridan-to‘g‘ri havola berilmagan; webhook orqali tasdiqlanadi.</i>"
+            "\n<i>Kassada to‘g‘ridan-to‘g‘ri havola berilmagan; to‘lovdan so‘ng «To‘lovni tekshirish»ni bosing.</i>"
             if not pay_url and not pay_via
             else ""
         )
         shop_line = f"\n• Kassa ID: <code>#{CHECKOUT_SHOP_ID}</code>" if CHECKOUT_SHOP_ID else ""
         await update.message.reply_text(
-            f"💳 <b>Hisob yaratildi</b>{shop_line}\n"
+            f"💳 <b>Hisob yaratildi (kutilmoqda)</b>{shop_line}\n"
             f"• ID: <code>{inv_id}</code>\n"
             f"• Summa: <b>{amount:,} so‘m</b>\n"
-            f"To‘lov tasdiqlangach balans avtomatik qo‘shiladi.{extra}",
+            f"To‘lov tasdiqlangach balans qo‘shiladi.{extra}",
             parse_mode="HTML",
             reply_markup=InlineKeyboardMarkup(kb_rows),
         )
@@ -857,8 +891,12 @@ async def handle_callbacks(update: Update, context: ContextTypes.DEFAULT_TYPE) -
                 )
         else:
             await query.edit_message_text(
-                f"⏳ Holat: <code>{api_status}</code>. Birozdan so‘ng yana bosing.",
+                f"⏳ Holat: <code>{api_status}</code>. To‘lovdan so‘ng yana bosing.",
                 parse_mode="HTML",
+                reply_markup=InlineKeyboardMarkup([
+                    [InlineKeyboardButton("🔄 To‘lovni tekshirish", callback_data=f"pay_chk:{inv_id}")],
+                    [InlineKeyboardButton("⬅️ Yopish", callback_data="close_menu")],
+                ]),
             )
     elif data == "sms_back":
         await query.edit_message_text(
@@ -1029,22 +1067,17 @@ async def checkout_webhook(request: web.Request) -> web.Response:
     if not isinstance(payload, dict):
         return web.json_response({"ok": False, "error": "invalid payload"}, status=400)
 
-    payment = payload.get("payment") if isinstance(payload.get("payment"), dict) else {}
-    data_obj = payload.get("data") if isinstance(payload.get("data"), dict) else {}
-
-    status = str(
-        payload.get("status")
-        or payment.get("_status")
-        or payment.get("status")
-        or data_obj.get("status")
-        or ""
-    ).lower()
-
-    paid_flag = payload.get("paid") is True or data_obj.get("paid") is True
-    if not paid_flag and status not in ("paid", "success", "completed", "done", "confirmed"):
+    is_paid, _, status = _is_paid_payload(payload)
+    if not is_paid:
         return web.json_response({"ok": True, "credited": False, "status": status})
 
+    data_obj = payload.get("data") if isinstance(payload.get("data"), dict) else {}
+    payment = payload.get("payment") if isinstance(payload.get("payment"), dict) else {}
+
     candidates = [
+        data_obj.get("id"),
+        data_obj.get("uuid"),
+        data_obj.get("invoice_id"),
         payload.get("invoice_id"),
         payload.get("order_id"),
         payload.get("uuid"),
@@ -1054,8 +1087,6 @@ async def checkout_webhook(request: web.Request) -> web.Response:
         payment.get("uuid"),
         payment.get("_id"),
         payment.get("id"),
-        data_obj.get("uuid"),
-        data_obj.get("invoice_id"),
     ]
     inv_ids = [str(c).strip() for c in candidates if c is not None and str(c).strip()]
 
@@ -1067,10 +1098,10 @@ async def checkout_webhook(request: web.Request) -> web.Response:
 
     user_id = payload.get("user_id") or data_obj.get("user_id")
     amount = (
-        payload.get("amount")
+        data_obj.get("amount")
         or payment.get("_amount")
         or payment.get("amount")
-        or data_obj.get("amount")
+        or payload.get("amount")
     )
 
     if user_id and amount and primary_ext:
