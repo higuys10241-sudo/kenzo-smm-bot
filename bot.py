@@ -38,10 +38,10 @@ PORT = int(os.environ.get("PORT", "10000"))
 
 def clean_url(raw: str, default: str) -> str:
     val = (raw or "").strip()
-    md_match = re.match(r"^\[[^\]]*\]\((https?://[^)]+)\)$", val)
-    if md_match:
-        val = md_match.group(1)
-    val = val.strip("[]()<>\"' ")
+    url_match = re.search(r"https?://[^\s\]\)\>\"']+", val)
+    if url_match:
+        val = url_match.group(0)
+    val = val.strip("[]()<>\"' ").rstrip("/")
     return val or default
 
 
@@ -56,13 +56,9 @@ VAKSMS_API_KEY = os.environ.get("VAKSMS_API_KEY", "").strip()
 SMS_MARKUP_PCT = float(os.environ.get("SMS_MARKUP_PCT", "20"))
 VAKSMS_TG_PRICE = int(os.environ.get("VAKSMS_TG_PRICE", "25000"))
 
-# TG nomerlar (baza ichidagi ombor)
-TG_ACCOUNT_PRICE = int(os.environ.get("TG_ACCOUNT_PRICE", "25000"))
-
 MAIN_MENU_BUTTONS = {
     "🔥 Nakrutka (SMM)",
     "📱 Virtual nomer",
-    "📲 TG nomerlar",
     "💰 Balans",
     "📦 Buyurtmalarim",
     "📘 Qo‘llanma",
@@ -106,19 +102,6 @@ def init_db() -> sqlite3.Connection:
         )
         """
     )
-    conn.execute(
-        """
-        CREATE TABLE IF NOT EXISTS tg_accounts (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            phone TEXT NOT NULL,
-            note TEXT DEFAULT '',
-            price INTEGER NOT NULL DEFAULT 0,
-            status TEXT NOT NULL DEFAULT 'FREE',
-            buyer_id INTEGER DEFAULT 0,
-            sold_at INTEGER DEFAULT 0
-        )
-        """
-    )
     conn.commit()
     return conn
 
@@ -157,9 +140,8 @@ def clear_user_steps(context: ContextTypes.DEFAULT_TYPE) -> None:
 def main_menu() -> ReplyKeyboardMarkup:
     keyboard = [
         [KeyboardButton("🔥 Nakrutka (SMM)"), KeyboardButton("📱 Virtual nomer")],
-        [KeyboardButton("📲 TG nomerlar"), KeyboardButton("💰 Balans")],
-        [KeyboardButton("📦 Buyurtmalarim"), KeyboardButton("📘 Qo‘llanma")],
-        [KeyboardButton("⚙️ Sozlamalar / Yordam")],
+        [KeyboardButton("💰 Balans"), KeyboardButton("📦 Buyurtmalarim")],
+        [KeyboardButton("📘 Qo‘llanma"), KeyboardButton("⚙️ Sozlamalar / Yordam")],
     ]
     return ReplyKeyboardMarkup(keyboard, resize_keyboard=True)
 
@@ -207,19 +189,6 @@ def sms_active_kb(activation_id: str) -> InlineKeyboardMarkup:
         ],
         [InlineKeyboardButton("⬅️ Yopish", callback_data="close_menu")],
     ])
-
-
-def tg_accounts_kb(free_count: int) -> InlineKeyboardMarkup:
-    rows = []
-    if free_count > 0:
-        rows.append([
-            InlineKeyboardButton(
-                f"🛒 1 ta TG nomer olish ({TG_ACCOUNT_PRICE:,} so‘m)",
-                callback_data="tgacc:buy",
-            )
-        ])
-    rows.append([InlineKeyboardButton("⬅️ Yopish", callback_data="close_menu")])
-    return InlineKeyboardMarkup(rows)
 
 
 def guide_kb() -> InlineKeyboardMarkup:
@@ -361,21 +330,22 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
 
 
 async def admin_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    if not is_admin(update.effective_user.id):
+    uid = update.effective_user.id
+    if not ADMIN_ID:
+        await update.message.reply_text(
+            f"⚠️ <code>ADMIN_ID</code> sozlanmagan. Sizning ID: <code>{uid}</code>",
+            parse_mode="HTML",
+        )
         return
-    free_cnt = db.execute(
-        "SELECT COUNT(*) FROM tg_accounts WHERE status = 'FREE'"
-    ).fetchone()[0]
-    sold_cnt = db.execute(
-        "SELECT COUNT(*) FROM tg_accounts WHERE status = 'SOLD'"
-    ).fetchone()[0]
+    if not is_admin(uid):
+        return
     await update.message.reply_text(
         "👨‍💻 <b>Admin panel (@kenzosmmbot)</b>\n"
         f"• Admin: <b>{ADMIN_USERNAME}</b>\n"
         f"• TopSMM API: <b>{'OK' if SMM_API_KEY else 'YO‘Q'}</b>\n"
         f"• Vak-SMS API: <b>{'OK' if VAKSMS_API_KEY else 'YO‘Q'}</b>\n"
-        f"• TG nomerlar: <b>{free_cnt}</b> bo‘sh | <b>{sold_cnt}</b> sotilgan\n"
-        "• Buyruqlar: <code>/addbal id summa</code>, <code>/addtg +99890... | izoh</code>",
+        f"• Vak-SMS URL: <code>{VAKSMS_API_URL}</code>\n"
+        "• Buyruq: <code>/addbal id summa</code>",
         parse_mode="HTML",
     )
 
@@ -393,30 +363,6 @@ async def addbal_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None
     new_bal = get_balance(uid) + amt
     set_balance(uid, new_bal)
     await update.message.reply_text(f"✅ {uid} balansiga +{amt:,} so‘m qo‘shildi.")
-
-
-async def addtg_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    if not is_admin(update.effective_user.id):
-        return
-    raw = " ".join(context.args).strip()
-    if not raw:
-        await update.message.reply_text(
-            "Ishlatish: <code>/addtg +998901234567 | 2FA/session izoh</code>",
-            parse_mode="HTML",
-        )
-        return
-    if "|" in raw:
-        phone, note = [x.strip() for x in raw.split("|", 1)]
-    else:
-        phone, note = raw, ""
-    db.execute(
-        "INSERT INTO tg_accounts (phone, note, price, status) VALUES (?, ?, ?, 'FREE')",
-        (phone, note, TG_ACCOUNT_PRICE),
-    )
-    db.commit()
-    await update.message.reply_text(
-        f"✅ TG nomer qo‘shildi: <code>{phone}</code>", parse_mode="HTML"
-    )
 
 
 async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -509,17 +455,6 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
             parse_mode="HTML",
             reply_markup=sms_services_kb(),
         )
-    elif msg == "📲 TG nomerlar":
-        free_cnt = db.execute(
-            "SELECT COUNT(*) FROM tg_accounts WHERE status = 'FREE'"
-        ).fetchone()[0]
-        await update.message.reply_text(
-            "📲 <b>TG nomerlar</b>\n"
-            f"• Mavjud: <b>{free_cnt} ta</b>\n"
-            f"• Narxi: <b>{TG_ACCOUNT_PRICE:,} so‘m</b>",
-            parse_mode="HTML",
-            reply_markup=tg_accounts_kb(free_cnt),
-        )
     elif msg == "💰 Balans":
         bal = get_balance(user.id)
         await update.message.reply_text(
@@ -531,16 +466,10 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
             "SELECT service, phone, charged_cost, status, code FROM sms_orders WHERE user_id = ? ORDER BY id DESC LIMIT 5",
             (user.id,),
         ).fetchall()
-        tg_rows = db.execute(
-            "SELECT phone, price FROM tg_accounts WHERE buyer_id = ? AND status = 'SOLD' ORDER BY sold_at DESC LIMIT 5",
-            (user.id,),
-        ).fetchall()
         lines = []
         for s, p, cost, st, c in sms_rows:
             code_part = f" | kod: <code>{c}</code>" if c else ""
             lines.append(f"• 📱 {s.upper()} <code>{p}</code> ({cost:,} so‘m, {st}){code_part}")
-        for p, pr in tg_rows:
-            lines.append(f"• 📲 TG nomer <code>{p}</code> ({pr:,} so‘m)")
         for x in orders.get(user.id, [])[-5:]:
             lines.append(f"• {x}")
         text = "📦 Hozircha bo‘sh." if not lines else "📦 <b>Buyurtmalar:</b>\n" + "\n".join(lines)
@@ -654,32 +583,6 @@ async def handle_callbacks(update: Update, context: ContextTypes.DEFAULT_TYPE) -
         await query.edit_message_text(
             f"❌ Nomer bekor qilindi (<code>{act_id}</code>).", parse_mode="HTML"
         )
-    elif data == "tgacc:buy":
-        bal = get_balance(user_id)
-        if bal < TG_ACCOUNT_PRICE:
-            await query.edit_message_text(
-                f"❌ Balans yetarli emas!\n💵 Kerak: <b>{TG_ACCOUNT_PRICE:,} so‘m</b> | 💰 Sizda: <b>{bal:,} so‘m</b>",
-                parse_mode="HTML",
-            )
-            return
-        row = db.execute(
-            "SELECT id, phone, note FROM tg_accounts WHERE status = 'FREE' ORDER BY id ASC LIMIT 1"
-        ).fetchone()
-        if not row:
-            await query.edit_message_text("⚠️ Hozircha bo‘sh TG nomer qolmagan.")
-            return
-        acc_id, phone, note = row
-        set_balance(user_id, bal - TG_ACCOUNT_PRICE)
-        db.execute(
-            "UPDATE tg_accounts SET status = 'SOLD', buyer_id = ?, sold_at = ? WHERE id = ?",
-            (user_id, int(time.time()), acc_id),
-        )
-        db.commit()
-        note_line = f"\n• Ma’lumot: <code>{note}</code>" if note else ""
-        await query.edit_message_text(
-            f"✅ <b>TG nomer berildi!</b>\n• Nomer: <code>{phone}</code>{note_line}\n• Yechildi: <b>{TG_ACCOUNT_PRICE:,} so‘m</b>",
-            parse_mode="HTML",
-        )
     elif data.startswith("smm_plat:"):
         plat = data.split(":", 1)[1]
         all_svc = await smm_get_services()
@@ -747,7 +650,6 @@ async def run_all() -> None:
     tg_app.add_handler(CommandHandler("start", start))
     tg_app.add_handler(CommandHandler("admin", admin_cmd))
     tg_app.add_handler(CommandHandler("addbal", addbal_cmd))
-    tg_app.add_handler(CommandHandler("addtg", addtg_cmd))
     tg_app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, handle_text))
     tg_app.add_handler(CallbackQueryHandler(handle_callbacks))
 
