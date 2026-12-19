@@ -56,9 +56,10 @@ VAKSMS_API_KEY = os.environ.get("VAKSMS_API_KEY", "").strip()
 SMS_MARKUP_PCT = float(os.environ.get("SMS_MARKUP_PCT", "20"))
 VAKSMS_TG_PRICE = int(os.environ.get("VAKSMS_TG_PRICE", "25000"))
 
-# To'lov: Checkout.uz
+# To'lov: Checkout.uz (API URL talab qilmaydigan kassa + webhook)
 CHECKOUT_API_URL = clean_url(os.environ.get("CHECKOUT_API_URL", ""), "")
 CHECKOUT_API_KEY = os.environ.get("CHECKOUT_API_KEY", "").strip()
+CHECKOUT_PAY_URL = clean_url(os.environ.get("CHECKOUT_PAY_URL", ""), "")
 CHECKOUT_WEBHOOK_SECRET = os.environ.get("CHECKOUT_WEBHOOK_SECRET", "").strip()
 CHECKOUT_MIN_AMOUNT = int(os.environ.get("CHECKOUT_MIN_AMOUNT", "5000"))
 
@@ -231,10 +232,17 @@ def guide_kb() -> InlineKeyboardMarkup:
     ])
 
 
+def build_checkout_url(user_id: int, amount: int, invoice_id: str) -> str:
+    sep = "&" if "?" in CHECKOUT_PAY_URL else "?"
+    return f"{CHECKOUT_PAY_URL}{sep}user_id={user_id}&amount={amount}&order_id={invoice_id}"
+
+
 async def checkout_create_invoice(user_id: int, amount: int) -> tuple[str | None, str | None, str]:
-    if not CHECKOUT_API_URL or not CHECKOUT_API_KEY:
-        return None, None, "CHECKOUT_API_URL yoki CHECKOUT_API_KEY sozlanmagan"
     order_id = f"kenzo_{user_id}_{int(time.time())}"
+    if CHECKOUT_PAY_URL:
+        return order_id, build_checkout_url(user_id, amount, order_id), "OK"
+    if not CHECKOUT_API_URL or not CHECKOUT_API_KEY:
+        return None, None, "CHECKOUT_PAY_URL yoki CHECKOUT_API_URL sozlanmagan"
     payload = {
         "order_id": order_id,
         "amount": amount,
@@ -421,12 +429,13 @@ async def admin_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         return
     if not is_admin(uid):
         return
+    checkout_ok = bool(CHECKOUT_PAY_URL or (CHECKOUT_API_URL and CHECKOUT_API_KEY))
     await update.message.reply_text(
         "👨‍💻 <b>Admin panel (@kenzosmmbot)</b>\n"
         f"• Admin: <b>{ADMIN_USERNAME}</b>\n"
         f"• TopSMM API: <b>{'OK' if SMM_API_KEY else 'YO‘Q'}</b>\n"
         f"• Vak-SMS API: <b>{'OK' if VAKSMS_API_KEY else 'YO‘Q'}</b>\n"
-        f"• Checkout.uz: <b>{'OK' if (CHECKOUT_API_URL and CHECKOUT_API_KEY) else 'YO‘Q'}</b>\n"
+        f"• Checkout.uz: <b>{'OK' if checkout_ok else 'YO‘Q'}</b>\n"
         "• Buyruq: <code>/addbal id summa</code>",
         parse_mode="HTML",
     )
@@ -613,9 +622,9 @@ async def handle_callbacks(update: Update, context: ContextTypes.DEFAULT_TYPE) -
         clear_user_steps(context)
         await query.message.delete()
     elif data == "pay:start":
-        if not CHECKOUT_API_URL or not CHECKOUT_API_KEY:
+        if not (CHECKOUT_PAY_URL or (CHECKOUT_API_URL and CHECKOUT_API_KEY)):
             await query.edit_message_text(
-                f"⚠️ Checkout.uz API hali sozlanmagan. Balans uchun {ADMIN_USERNAME} ga murojaat qiling.",
+                f"⚠️ Checkout.uz hali sozlanmagan. Balans uchun {ADMIN_USERNAME} ga murojaat qiling.",
                 parse_mode="HTML",
             )
             return
@@ -784,12 +793,38 @@ async def checkout_webhook(request: web.Request) -> web.Response:
         payload = await request.json()
     except Exception:
         return web.json_response({"ok": False, "error": "invalid json"}, status=400)
+
     status = str(payload.get("status", "")).lower()
-    inv_id = str(payload.get("invoice_id") or payload.get("order_id") or "")
-    credited = False
-    if status in ("paid", "success", "completed") and inv_id:
+    if status not in ("paid", "success", "completed"):
+        return web.json_response({"ok": True, "credited": False})
+
+    inv_id = str(payload.get("invoice_id") or payload.get("order_id") or "").strip()
+    user_id = payload.get("user_id")
+    amount = payload.get("amount")
+
+    if inv_id:
         credited, _, _ = mark_payment_paid(inv_id)
-    return web.json_response({"ok": True, "credited": credited})
+        if credited:
+            return web.json_response({"ok": True, "credited": True})
+
+    if user_id and amount and inv_id:
+        try:
+            uid = int(user_id)
+            amt = int(float(amount))
+        except Exception:
+            return web.json_response({"ok": False, "error": "invalid payload"}, status=400)
+        if amt > 0:
+            now = int(time.time())
+            cur = db.execute(
+                "INSERT OR IGNORE INTO payments (invoice_id, user_id, amount, status, created_at, paid_at) VALUES (?, ?, ?, 'PAID', ?, ?)",
+                (inv_id, uid, amt, now, now),
+            )
+            if cur.rowcount > 0:
+                set_balance(uid, get_balance(uid) + amt)
+                db.commit()
+                return web.json_response({"ok": True, "credited": True})
+
+    return web.json_response({"ok": True, "credited": False})
 
 
 async def health_handler(request: web.Request) -> web.Response:
