@@ -241,33 +241,34 @@ async def checkout_create_invoice(user_id: int, amount: int) -> tuple[str | None
     order_id = f"kenzo_{user_id}_{int(time.time())}"
     if CHECKOUT_PAY_URL:
         return order_id, build_checkout_url(user_id, amount, order_id), "OK"
-    if not CHECKOUT_API_URL or not CHECKOUT_API_KEY:
-        return None, None, "CHECKOUT_PAY_URL yoki CHECKOUT_API_URL sozlanmagan"
-    payload = {
-        "order_id": order_id,
-        "amount": amount,
-        "currency": "UZS",
-        "user_id": user_id,
-    }
-    headers = {"Authorization": f"Bearer {CHECKOUT_API_KEY}"}
-    try:
-        async with aiohttp.ClientSession() as session:
-            async with session.post(
-                CHECKOUT_API_URL, json=payload, headers=headers, timeout=25
-            ) as resp:
-                text = await resp.text()
-                logger.info("Checkout status=%s body=%s", resp.status, text[:300])
-                data = await resp.json(content_type=None)
-                if not isinstance(data, dict):
-                    return None, None, "Noto‘g‘ri API javobi"
-                inv_id = str(data.get("invoice_id") or data.get("id") or order_id)
-                pay_url = data.get("pay_url") or data.get("payment_url") or data.get("url")
-                if pay_url:
-                    return inv_id, str(pay_url), "OK"
-                return None, None, str(data.get("error") or data.get("message") or data)
-    except Exception as exc:
-        logger.exception("Checkout create xatosi")
-        return None, None, str(exc)
+    if CHECKOUT_API_URL and CHECKOUT_API_KEY:
+        payload = {
+            "order_id": order_id,
+            "amount": amount,
+            "currency": "UZS",
+            "user_id": user_id,
+        }
+        headers = {"Authorization": f"Bearer {CHECKOUT_API_KEY}"}
+        try:
+            async with aiohttp.ClientSession() as session:
+                async with session.post(
+                    CHECKOUT_API_URL, json=payload, headers=headers, timeout=25
+                ) as resp:
+                    text = await resp.text()
+                    logger.info("Checkout status=%s body=%s", resp.status, text[:300])
+                    data = await resp.json(content_type=None)
+                    if isinstance(data, dict):
+                        inv_id = str(data.get("invoice_id") or data.get("id") or order_id)
+                        pay_url = data.get("pay_url") or data.get("payment_url") or data.get("url")
+                        if pay_url:
+                            return inv_id, str(pay_url), "OK"
+                        return None, None, str(data.get("error") or data.get("message") or data)
+        except Exception as exc:
+            logger.exception("Checkout create xatosi")
+            return None, None, str(exc)
+    if CHECKOUT_API_KEY:
+        return order_id, f"https://checkout.uz/?order_id={order_id}&amount={amount}", "WEBHOOK_ONLY"
+    return None, None, "CHECKOUT_API_KEY sozlanmagan"
 
 
 def mark_payment_paid(invoice_id: str) -> tuple[bool, int, int]:
@@ -429,7 +430,7 @@ async def admin_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         return
     if not is_admin(uid):
         return
-    checkout_ok = bool(CHECKOUT_PAY_URL or (CHECKOUT_API_URL and CHECKOUT_API_KEY))
+    checkout_ok = bool(CHECKOUT_API_KEY or CHECKOUT_PAY_URL or (CHECKOUT_API_URL and CHECKOUT_API_KEY))
     await update.message.reply_text(
         "👨‍💻 <b>Admin panel (@kenzosmmbot)</b>\n"
         f"• Admin: <b>{ADMIN_USERNAME}</b>\n"
@@ -488,11 +489,16 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
             [InlineKeyboardButton("🌐 To‘lovga o‘tish", url=pay_url)],
             [InlineKeyboardButton("⬅️ Yopish", callback_data="close_menu")],
         ])
+        extra = (
+            "\n<i>Kassada alohida API URL yo‘q — to‘lov webhook orqali tasdiqlanadi.</i>"
+            if info == "WEBHOOK_ONLY"
+            else ""
+        )
         await update.message.reply_text(
             f"💳 <b>Hisob yaratildi</b>\n"
             f"• ID: <code>{inv_id}</code>\n"
             f"• Summa: <b>{amount:,} so‘m</b>\n"
-            "To‘lov tasdiqlangach balans avtomatik qo‘shiladi.",
+            f"To‘lov tasdiqlangach balans avtomatik qo‘shiladi.{extra}",
             parse_mode="HTML",
             reply_markup=kb,
         )
@@ -622,7 +628,7 @@ async def handle_callbacks(update: Update, context: ContextTypes.DEFAULT_TYPE) -
         clear_user_steps(context)
         await query.message.delete()
     elif data == "pay:start":
-        if not (CHECKOUT_PAY_URL or (CHECKOUT_API_URL and CHECKOUT_API_KEY)):
+        if not CHECKOUT_API_KEY:
             await query.edit_message_text(
                 f"⚠️ Checkout.uz hali sozlanmagan. Balans uchun {ADMIN_USERNAME} ga murojaat qiling.",
                 parse_mode="HTML",
