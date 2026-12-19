@@ -1,6 +1,7 @@
 import asyncio
 import logging
 import os
+import re
 import sqlite3
 import time
 import aiohttp
@@ -34,15 +35,25 @@ if not ADMIN_USERNAME.startswith("@"):
     ADMIN_USERNAME = f"@{ADMIN_USERNAME}"
 PORT = int(os.environ.get("PORT", "10000"))
 
-# TopSMM / SMM API (faqat saytdagi narx + 20% ustama)
-SMM_API_URL = os.environ.get("SMM_API_URL", "https://topsmm.uz/api/v2").strip()
+
+def clean_url(raw: str, default: str) -> str:
+    val = (raw or "").strip()
+    md_match = re.match(r"^\[[^\]]*\]\((https?://[^)]+)\)$", val)
+    if md_match:
+        val = md_match.group(1)
+    val = val.strip("[]()<>\"' ")
+    return val or default
+
+
+# TopSMM / SMM API (narx hisobida +20% ustama saqlanadi, matnda ko'rsatilmaydi)
+SMM_API_URL = clean_url(os.environ.get("SMM_API_URL", ""), "https://topsmm.uz/api/v2")
 SMM_API_KEY = os.environ.get("SMM_API_KEY", "").strip()
 SMM_MARKUP_PCT = 20.0
 
-# Seen.uz / SeenSMS Virtual nomer API (handler_api.php ishlatilmaydi)
-SEEN_SMS_API_URL = os.environ.get(
-    "SEEN_SMS_API_URL", "https://seensms.uz/api/v1"
-).strip()
+# Seen.uz / SeenSMS Virtual nomer API
+SEEN_SMS_API_URL = clean_url(
+    os.environ.get("SEEN_SMS_API_URL", ""), "https://seensms.uz/api/v1"
+)
 SEEN_SMS_API_KEY = os.environ.get("SEEN_SMS_API_KEY", "").strip()
 SMS_MARKUP_PCT = float(os.environ.get("SMS_MARKUP_PCT", "20"))
 SMS_SVC_YT = os.environ.get("SMS_SVC_YT", "yt").strip()
@@ -327,8 +338,8 @@ async def admin_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     await update.message.reply_text(
         "👨‍💻 <b>Admin panel (@kenzosmmbot)</b>\n"
         f"• Admin: <b>{ADMIN_USERNAME}</b>\n"
-        f"• SMM API: <b>{'OK' if SMM_API_KEY else 'YO‘Q'}</b> (+{int(SMM_MARKUP_PCT)}%)\n"
-        f"• Seen.uz SMS API: <b>{'OK' if SEEN_SMS_API_KEY else 'YO‘Q'}</b> (+{SMS_MARKUP_PCT:g}%)\n"
+        f"• SMM API: <b>{'OK' if SMM_API_KEY else 'YO‘Q'}</b>\n"
+        f"• Seen.uz SMS API: <b>{'OK' if SEEN_SMS_API_KEY else 'YO‘Q'}</b>\n"
         f"• YT kodi: <code>{SMS_SVC_YT}</code>",
         parse_mode="HTML",
     )
@@ -375,7 +386,7 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
         )
         await update.message.reply_text(
             "🔢 Miqdorni kiriting (masalan: <code>100</code>, <code>500</code>, <code>1000</code>)\n"
-            f"💵 Narx (+20%): {rate_text}",
+            f"💵 Narx: {rate_text}",
             parse_mode="HTML",
         )
         return
@@ -500,7 +511,7 @@ async def handle_callbacks(update: Update, context: ContextTypes.DEFAULT_TYPE) -
     elif data.startswith("sms_srv:"):
         srv = data.split(":", 1)[1]
         await query.edit_message_text(
-            f"📱 <b>{srv.upper()}</b> uchun davlatni tanlang (+{SMS_MARKUP_PCT:g}% ustama):",
+            f"📱 <b>{srv.upper()}</b> uchun davlatni tanlang:",
             parse_mode="HTML",
             reply_markup=sms_countries_kb(srv),
         )
@@ -551,7 +562,7 @@ async def handle_callbacks(update: Update, context: ContextTypes.DEFAULT_TYPE) -
             "✅ <b>Virtual nomer olindi (Seen.uz)!</b>\n"
             f"• Servis: <b>{srv.upper()}</b>\n"
             f"• Nomer: <code>{phone}</code>\n"
-            f"• Narx (+{SMS_MARKUP_PCT:g}%): <b>{charged:,} so‘m</b>\n"
+            f"• Narx: <b>{charged:,} so‘m</b>\n"
             f"• ID: <code>{act_id}</code>",
             parse_mode="HTML",
             reply_markup=sms_active_kb(act_id),
@@ -624,7 +635,7 @@ async def handle_callbacks(update: Update, context: ContextTypes.DEFAULT_TYPE) -
             return
         rows.append([InlineKeyboardButton("⬅️ Yopish", callback_data="close_menu")])
         await query.edit_message_text(
-            f"🔥 <b>{plat.upper()}</b> — Oddiy (👤) va Premium (⭐️) (+20%):",
+            f"🔥 <b>{plat.upper()}</b> — Oddiy (👤) va Premium (⭐️):",
             parse_mode="HTML",
             reply_markup=InlineKeyboardMarkup(rows),
         )
@@ -641,7 +652,7 @@ async def handle_callbacks(update: Update, context: ContextTypes.DEFAULT_TYPE) -
         context.user_data["smm_step"] = "link"
         await query.edit_message_text(
             f"🔥 <b>{context.user_data['smm_svc_name']}</b>\n"
-            f"💵 Narx (+20%): <b>{rate_1k:,.2f} / 1000</b>\n"
+            f"💵 Narx: <b>{rate_1k:,.2f} / 1000</b>\n"
             "Havola (<code>https://...</code>) yoki <code>@username</code> yuboring:",
             parse_mode="HTML",
         )
