@@ -129,6 +129,15 @@ def init_db() -> sqlite3.Connection:
         )
         """
     )
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS paid_external_ids (
+            ext_id TEXT PRIMARY KEY,
+            invoice_id TEXT NOT NULL,
+            paid_at INTEGER NOT NULL
+        )
+        """
+    )
     conn.commit()
     return conn
 
@@ -150,14 +159,14 @@ def get_balance(user_id: int) -> int:
 
 
 def set_balance(user_id: int, amount: int) -> None:
-    db.execute(
-        """
-        INSERT INTO balances (user_id, balance) VALUES (?, ?)
-        ON CONFLICT(user_id) DO UPDATE SET balance = excluded.balance
-        """,
-        (user_id, max(0, amount)),
-    )
-    db.commit()
+    with db:
+        db.execute(
+            """
+            INSERT INTO balances (user_id, balance) VALUES (?, ?)
+            ON CONFLICT(user_id) DO UPDATE SET balance = excluded.balance
+            """,
+            (user_id, max(0, amount)),
+        )
 
 
 def clear_user_steps(context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -381,25 +390,53 @@ async def checkout_check_status(invoice_id: str) -> tuple[bool, int, str]:
     return False, amt, status or "pending"
 
 
-def mark_payment_paid(invoice_id: str) -> tuple[bool, int, int]:
-    row = db.execute(
-        "SELECT user_id, amount, status FROM payments WHERE invoice_id = ?",
-        (invoice_id,),
-    ).fetchone()
-    if not row:
+def mark_payment_paid(invoice_id: str, ext_id: str | None = None) -> tuple[bool, int, int]:
+    invoice_id = (invoice_id or "").strip()
+    ext_id = (ext_id or "").strip()
+    if not invoice_id and not ext_id:
         return False, 0, 0
-    uid, amt, status = int(row[0]), int(row[1]), str(row[2])
-    if status == "PAID":
-        return False, uid, amt
-    cur = db.execute(
-        "UPDATE payments SET status = 'PAID', paid_at = ? WHERE invoice_id = ? AND status != 'PAID'",
-        (int(time.time()), invoice_id),
-    )
-    if cur.rowcount > 0:
-        set_balance(uid, get_balance(uid) + amt)
-        db.commit()
+
+    with db:
+        if ext_id:
+            seen = db.execute(
+                "SELECT invoice_id FROM paid_external_ids WHERE ext_id = ?",
+                (ext_id,),
+            ).fetchone()
+            if seen:
+                return False, 0, 0
+
+        row = db.execute(
+            "SELECT user_id, amount, status FROM payments WHERE invoice_id = ?",
+            (invoice_id,),
+        ).fetchone()
+        if not row:
+            return False, 0, 0
+
+        uid, amt, status = int(row[0]), int(row[1]), str(row[2])
+        if status == "PAID" or amt <= 0:
+            return False, uid, amt
+
+        cur = db.execute(
+            "UPDATE payments SET status = 'PAID', paid_at = ? WHERE invoice_id = ? AND status = 'PENDING'",
+            (int(time.time()), invoice_id),
+        )
+        if cur.rowcount == 0:
+            return False, uid, amt
+
+        if ext_id:
+            db.execute(
+                "INSERT OR IGNORE INTO paid_external_ids (ext_id, invoice_id, paid_at) VALUES (?, ?, ?)",
+                (ext_id, invoice_id, int(time.time())),
+            )
+
+        db.execute(
+            """
+            INSERT INTO balances (user_id, balance) VALUES (?, ?)
+            ON CONFLICT(user_id) DO UPDATE SET balance = balance + excluded.balance
+            """,
+            (uid, amt),
+        )
         return True, uid, amt
-    return False, uid, amt
 
 
 async def vak_get(endpoint: str, params: dict) -> dict:
@@ -599,11 +636,11 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
                 parse_mode="HTML",
             )
             return
-        db.execute(
-            "INSERT OR IGNORE INTO payments (invoice_id, user_id, amount, status, created_at) VALUES (?, ?, ?, 'PENDING', ?)",
-            (inv_id, user.id, amount, int(time.time())),
-        )
-        db.commit()
+        with db:
+            db.execute(
+                "INSERT OR IGNORE INTO payments (invoice_id, user_id, amount, status, created_at) VALUES (?, ?, ?, 'PENDING', ?)",
+                (inv_id, user.id, amount, int(time.time())),
+            )
 
         kb_rows = []
         if pay_url:
@@ -804,19 +841,18 @@ async def handle_callbacks(update: Update, context: ContextTypes.DEFAULT_TYPE) -
             return
         paid, api_amt, api_status = await checkout_check_status(inv_id)
         if paid:
-            credit_amt = api_amt if api_amt > 0 else amt
-            credited, _, _ = mark_payment_paid(inv_id)
-            if not credited:
-                set_balance(uid, get_balance(uid) + credit_amt)
-                db.execute(
-                    "UPDATE payments SET status = 'PAID', paid_at = ? WHERE invoice_id = ?",
-                    (int(time.time()), inv_id),
+            credited, _, _ = mark_payment_paid(inv_id, ext_id=inv_id)
+            if credited:
+                credit_amt = api_amt if api_amt > 0 else amt
+                await query.edit_message_text(
+                    f"✅ To‘lov tasdiqlandi! Balansga <b>{credit_amt:,} so‘m</b> qo‘shildi.",
+                    parse_mode="HTML",
                 )
-                db.commit()
-            await query.edit_message_text(
-                f"✅ To‘lov tasdiqlandi! Balansga <b>{credit_amt:,} so‘m</b> qo‘shildi.",
-                parse_mode="HTML",
-            )
+            else:
+                await query.edit_message_text(
+                    f"✅ Bu hisob allaqachon tasdiqlangan (<b>{amt:,} so‘m</b>).",
+                    parse_mode="HTML",
+                )
         else:
             await query.edit_message_text(
                 f"⏳ Holat: <code>{api_status}</code>. Birozdan so‘ng yana bosing.",
@@ -856,15 +892,15 @@ async def handle_callbacks(update: Update, context: ContextTypes.DEFAULT_TYPE) -
             return
 
         set_balance(user_id, bal - charged)
-        db.execute(
-            """
-            INSERT INTO sms_orders (
-                user_id, service, country, activation_id, phone, charged_cost, status, created_at
-            ) VALUES (?, ?, ?, ?, ?, ?, 'WAIT', ?)
-            """,
-            (user_id, srv, country, act_id, phone, charged, int(time.time())),
-        )
-        db.commit()
+        with db:
+            db.execute(
+                """
+                INSERT INTO sms_orders (
+                    user_id, service, country, activation_id, phone, charged_cost, status, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, 'WAIT', ?)
+                """,
+                (user_id, srv, country, act_id, phone, charged, int(time.time())),
+            )
         await query.edit_message_text(
             "✅ <b>Virtual nomer olindi (Vak-SMS)!</b>\n"
             f"• Servis: <b>{srv.upper()}</b>\n"
@@ -878,11 +914,11 @@ async def handle_callbacks(update: Update, context: ContextTypes.DEFAULT_TYPE) -
         act_id = data.split(":", 1)[1]
         code = await vak_get_sms(act_id)
         if code:
-            db.execute(
-                "UPDATE sms_orders SET status = 'RECEIVED', code = ? WHERE activation_id = ? AND user_id = ?",
-                (code, act_id, user_id),
-            )
-            db.commit()
+            with db:
+                db.execute(
+                    "UPDATE sms_orders SET status = 'RECEIVED', code = ? WHERE activation_id = ? AND user_id = ?",
+                    (code, act_id, user_id),
+                )
             await query.edit_message_text(
                 f"📩 <b>SMS kod keldi!</b>\n• ID: <code>{act_id}</code>\n• Kod: <code>{code}</code>",
                 parse_mode="HTML",
@@ -904,11 +940,11 @@ async def handle_callbacks(update: Update, context: ContextTypes.DEFAULT_TYPE) -
             refund = int(row[0] or 0)
             if refund > 0:
                 set_balance(user_id, get_balance(user_id) + refund)
-            db.execute(
-                "UPDATE sms_orders SET status = 'CANCELLED' WHERE activation_id = ? AND user_id = ?",
-                (act_id, user_id),
-            )
-            db.commit()
+            with db:
+                db.execute(
+                    "UPDATE sms_orders SET status = 'CANCELLED' WHERE activation_id = ? AND user_id = ?",
+                    (act_id, user_id),
+                )
         await query.edit_message_text(
             f"❌ Nomer bekor qilindi (<code>{act_id}</code>).", parse_mode="HTML"
         )
@@ -1021,8 +1057,9 @@ async def checkout_webhook(request: web.Request) -> web.Response:
     ]
     inv_ids = [str(c).strip() for c in candidates if c is not None and str(c).strip()]
 
+    primary_ext = inv_ids[0] if inv_ids else None
     for inv_id in inv_ids:
-        credited, _, _ = mark_payment_paid(inv_id)
+        credited, _, _ = mark_payment_paid(inv_id, ext_id=primary_ext)
         if credited:
             return web.json_response({"ok": True, "credited": True, "invoice_id": inv_id})
 
@@ -1033,9 +1070,8 @@ async def checkout_webhook(request: web.Request) -> web.Response:
         or payment.get("amount")
         or data_obj.get("amount")
     )
-    primary_id = inv_ids[0] if inv_ids else ""
 
-    if user_id and amount and primary_id:
+    if user_id and amount and primary_ext:
         try:
             uid = int(user_id)
             amt = int(float(amount))
@@ -1043,14 +1079,32 @@ async def checkout_webhook(request: web.Request) -> web.Response:
             return web.json_response({"ok": False, "error": "invalid amount/user_id"}, status=400)
         if amt > 0:
             now = int(time.time())
-            cur = db.execute(
-                "INSERT OR IGNORE INTO payments (invoice_id, user_id, amount, status, created_at, paid_at) VALUES (?, ?, ?, 'PAID', ?, ?)",
-                (primary_id, uid, amt, now, now),
-            )
-            if cur.rowcount > 0:
-                set_balance(uid, get_balance(uid) + amt)
-                db.commit()
-                return web.json_response({"ok": True, "credited": True, "invoice_id": primary_id})
+            with db:
+                seen = db.execute(
+                    "SELECT invoice_id FROM paid_external_ids WHERE ext_id = ?",
+                    (primary_ext,),
+                ).fetchone()
+                if seen:
+                    return web.json_response({"ok": True, "credited": False, "duplicate": True})
+                cur = db.execute(
+                    "INSERT OR IGNORE INTO payments (invoice_id, user_id, amount, status, created_at, paid_at) VALUES (?, ?, ?, 'PAID', ?, ?)",
+                    (primary_ext, uid, amt, now, now),
+                )
+                if cur.rowcount > 0:
+                    db.execute(
+                        "INSERT OR IGNORE INTO paid_external_ids (ext_id, invoice_id, paid_at) VALUES (?, ?, ?)",
+                        (primary_ext, primary_ext, now),
+                    )
+                    db.execute(
+                        """
+                        INSERT INTO balances (user_id, balance) VALUES (?, ?)
+                        ON CONFLICT(user_id) DO UPDATE SET balance = balance + excluded.balance
+                        """,
+                        (uid, amt),
+                    )
+                    return web.json_response(
+                        {"ok": True, "credited": True, "invoice_id": primary_ext}
+                    )
 
     return web.json_response({"ok": True, "credited": False, "seen_ids": inv_ids})
 
