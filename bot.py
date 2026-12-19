@@ -96,7 +96,7 @@ SMS_COUNTRIES = [
 
 # Servis bo'yicha belgilangan narxlar (so'm)
 SMS_SERVICE_PRICES = {
-    "yt": 500,
+    "go": 500,
     "wa": 12000,
 }
 
@@ -113,7 +113,7 @@ SMS_FIXED_PRICES = {
 SMS_SERVICE_MAP = {
     "tg": "tg",
     "wa": "wa",
-    "yt": "yt",
+    "go": "go",
 }
 
 DB_PATH = os.environ.get("DB_PATH", "bot_data.db")
@@ -352,9 +352,9 @@ def sms_services_kb() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup([
         [
             InlineKeyboardButton("Telegram", callback_data="sms_srv:tg"),
-            InlineKeyboardButton("WhatsApp — 12,000 so‘m", callback_data="sms_srv:wa"),
+            InlineKeyboardButton("WhatsApp", callback_data="sms_srv:wa"),
         ],
-        [InlineKeyboardButton("YouTube — 500 so‘m", callback_data="sms_srv:yt")],
+        [InlineKeyboardButton("Google", callback_data="sms_srv:go")],
         [InlineKeyboardButton("⬅️ Yopish", callback_data="close_menu")],
     ])
 
@@ -1038,7 +1038,7 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
         )
     elif msg == "📱 Virtual nomer":
         await update.message.reply_text(
-            "📱 <b>Virtual nomer (Vak-SMS)</b>\nServisni tanlang (Telegram, WhatsApp, YouTube):",
+            "📱 <b>Virtual nomer (Vak-SMS)</b>\nServisni tanlang (Telegram, WhatsApp, Google):",
             parse_mode="HTML",
             reply_markup=sms_services_kb(),
         )
@@ -1172,7 +1172,7 @@ async def handle_callbacks(update: Update, context: ContextTypes.DEFAULT_TYPE) -
             )
     elif data == "sms_back":
         await query.edit_message_text(
-            "📱 <b>Virtual nomer (Vak-SMS)</b>\nServisni tanlang (Telegram, WhatsApp, YouTube):",
+            "📱 <b>Virtual nomer (Vak-SMS)</b>\nServisni tanlang (Telegram, WhatsApp, Google):",
             parse_mode="HTML",
             reply_markup=sms_services_kb(),
         )
