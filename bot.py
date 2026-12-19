@@ -56,10 +56,12 @@ VAKSMS_API_KEY = os.environ.get("VAKSMS_API_KEY", "").strip()
 SMS_MARKUP_PCT = float(os.environ.get("SMS_MARKUP_PCT", "20"))
 VAKSMS_TG_PRICE = int(os.environ.get("VAKSMS_TG_PRICE", "25000"))
 
-# To'lov: Checkout.uz (API URL talab qilmaydigan kassa + webhook)
+# To'lov: Checkout.uz (Kassa ID + shablon/URL + webhook)
 CHECKOUT_API_URL = clean_url(os.environ.get("CHECKOUT_API_URL", ""), "")
 CHECKOUT_API_KEY = os.environ.get("CHECKOUT_API_KEY", "").strip()
+CHECKOUT_SHOP_ID = os.environ.get("CHECKOUT_SHOP_ID", "").strip().lstrip("#")
 CHECKOUT_PAY_URL = clean_url(os.environ.get("CHECKOUT_PAY_URL", ""), "")
+CHECKOUT_PAY_TEMPLATE = os.environ.get("CHECKOUT_PAY_TEMPLATE", "").strip()
 CHECKOUT_WEBHOOK_SECRET = os.environ.get("CHECKOUT_WEBHOOK_SECRET", "").strip()
 CHECKOUT_MIN_AMOUNT = int(os.environ.get("CHECKOUT_MIN_AMOUNT", "5000"))
 
@@ -232,21 +234,34 @@ def guide_kb() -> InlineKeyboardMarkup:
     ])
 
 
-def build_checkout_url(user_id: int, amount: int, invoice_id: str) -> str:
-    sep = "&" if "?" in CHECKOUT_PAY_URL else "?"
-    return f"{CHECKOUT_PAY_URL}{sep}user_id={user_id}&amount={amount}&order_id={invoice_id}"
+def build_checkout_url(user_id: int, amount: int, invoice_id: str) -> str | None:
+    if CHECKOUT_PAY_TEMPLATE:
+        return CHECKOUT_PAY_TEMPLATE.format(
+            shop_id=CHECKOUT_SHOP_ID,
+            amount=amount,
+            order_id=invoice_id,
+            user_id=user_id,
+        )
+    if CHECKOUT_PAY_URL:
+        sep = "&" if "?" in CHECKOUT_PAY_URL else "?"
+        return f"{CHECKOUT_PAY_URL}{sep}user_id={user_id}&amount={amount}&order_id={invoice_id}"
+    if CHECKOUT_SHOP_ID:
+        return (
+            f"https://checkout.uz/pay/{CHECKOUT_SHOP_ID}"
+            f"?amount={amount}&order_id={invoice_id}&user_id={user_id}"
+        )
+    return None
 
 
 async def checkout_create_invoice(user_id: int, amount: int) -> tuple[str | None, str | None, str]:
     order_id = f"kenzo_{user_id}_{int(time.time())}"
-    if CHECKOUT_PAY_URL:
-        return order_id, build_checkout_url(user_id, amount, order_id), "OK"
     if CHECKOUT_API_URL and CHECKOUT_API_KEY:
         payload = {
             "order_id": order_id,
             "amount": amount,
             "currency": "UZS",
             "user_id": user_id,
+            "shop_id": CHECKOUT_SHOP_ID,
         }
         headers = {"Authorization": f"Bearer {CHECKOUT_API_KEY}"}
         try:
@@ -266,9 +281,13 @@ async def checkout_create_invoice(user_id: int, amount: int) -> tuple[str | None
         except Exception as exc:
             logger.exception("Checkout create xatosi")
             return None, None, str(exc)
-    if CHECKOUT_API_KEY:
-        return order_id, f"https://checkout.uz/?order_id={order_id}&amount={amount}", "WEBHOOK_ONLY"
-    return None, None, "CHECKOUT_API_KEY sozlanmagan"
+
+    pay_url = build_checkout_url(user_id, amount, order_id)
+    if pay_url:
+        return order_id, pay_url, "OK"
+    if CHECKOUT_API_KEY or CHECKOUT_SHOP_ID:
+        return order_id, None, "WEBHOOK_ONLY"
+    return None, None, "CHECKOUT_API_KEY yoki CHECKOUT_SHOP_ID sozlanmagan"
 
 
 def mark_payment_paid(invoice_id: str) -> tuple[bool, int, int]:
@@ -430,13 +449,13 @@ async def admin_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         return
     if not is_admin(uid):
         return
-    checkout_ok = bool(CHECKOUT_API_KEY or CHECKOUT_PAY_URL or (CHECKOUT_API_URL and CHECKOUT_API_KEY))
+    checkout_ok = bool(CHECKOUT_API_KEY or CHECKOUT_SHOP_ID or CHECKOUT_PAY_URL)
     await update.message.reply_text(
         "👨‍💻 <b>Admin panel (@kenzosmmbot)</b>\n"
         f"• Admin: <b>{ADMIN_USERNAME}</b>\n"
         f"• TopSMM API: <b>{'OK' if SMM_API_KEY else 'YO‘Q'}</b>\n"
         f"• Vak-SMS API: <b>{'OK' if VAKSMS_API_KEY else 'YO‘Q'}</b>\n"
-        f"• Checkout.uz: <b>{'OK' if checkout_ok else 'YO‘Q'}</b>\n"
+        f"• Checkout.uz: <b>{'OK' if checkout_ok else 'YO‘Q'}</b> (Shop ID: <code>{CHECKOUT_SHOP_ID or '-'}</code>)\n"
         "• Buyruq: <code>/addbal id summa</code>",
         parse_mode="HTML",
     )
@@ -474,7 +493,7 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
         amount = int(msg)
         context.user_data.pop("pay_step", None)
         inv_id, pay_url, info = await checkout_create_invoice(user.id, amount)
-        if not inv_id or not pay_url:
+        if not inv_id and info != "WEBHOOK_ONLY":
             await update.message.reply_text(
                 f"⚠️ Checkout.uz hisob yaratmadi: <code>{info}</code>",
                 parse_mode="HTML",
@@ -485,22 +504,23 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
             (inv_id, user.id, amount, int(time.time())),
         )
         db.commit()
-        kb = InlineKeyboardMarkup([
-            [InlineKeyboardButton("🌐 To‘lovga o‘tish", url=pay_url)],
-            [InlineKeyboardButton("⬅️ Yopish", callback_data="close_menu")],
-        ])
+        kb_rows = []
+        if pay_url:
+            kb_rows.append([InlineKeyboardButton("🌐 To‘lovga o‘tish", url=pay_url)])
+        kb_rows.append([InlineKeyboardButton("⬅️ Yopish", callback_data="close_menu")])
         extra = (
-            "\n<i>Kassada alohida API URL yo‘q — to‘lov webhook orqali tasdiqlanadi.</i>"
-            if info == "WEBHOOK_ONLY"
+            "\n<i>Kassada to‘g‘ridan-to‘g‘ri havola berilmagan; webhook orqali tasdiqlanadi.</i>"
+            if not pay_url
             else ""
         )
+        shop_line = f"\n• Kassa ID: <code>#{CHECKOUT_SHOP_ID}</code>" if CHECKOUT_SHOP_ID else ""
         await update.message.reply_text(
-            f"💳 <b>Hisob yaratildi</b>\n"
+            f"💳 <b>Hisob yaratildi</b>{shop_line}\n"
             f"• ID: <code>{inv_id}</code>\n"
             f"• Summa: <b>{amount:,} so‘m</b>\n"
             f"To‘lov tasdiqlangach balans avtomatik qo‘shiladi.{extra}",
             parse_mode="HTML",
-            reply_markup=kb,
+            reply_markup=InlineKeyboardMarkup(kb_rows),
         )
         return
 
@@ -628,7 +648,7 @@ async def handle_callbacks(update: Update, context: ContextTypes.DEFAULT_TYPE) -
         clear_user_steps(context)
         await query.message.delete()
     elif data == "pay:start":
-        if not CHECKOUT_API_KEY:
+        if not (CHECKOUT_API_KEY or CHECKOUT_SHOP_ID or CHECKOUT_PAY_URL):
             await query.edit_message_text(
                 f"⚠️ Checkout.uz hali sozlanmagan. Balans uchun {ADMIN_USERNAME} ga murojaat qiling.",
                 parse_mode="HTML",
