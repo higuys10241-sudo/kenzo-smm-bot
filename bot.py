@@ -45,37 +45,26 @@ def clean_url(raw: str, default: str) -> str:
     return val or default
 
 
-# TopSMM / SMM API (narx hisobida +20% ustama saqlanadi, matnda ko'rsatilmaydi)
+# Nakrutka: TopSMM (+20% ustama hisobda saqlanadi, matnda ko'rsatilmaydi)
 SMM_API_URL = clean_url(os.environ.get("SMM_API_URL", ""), "https://topsmm.uz/api/v2")
 SMM_API_KEY = os.environ.get("SMM_API_KEY", "").strip()
 SMM_MARKUP_PCT = 20.0
 
-# Seen.uz / SeenSMS Virtual nomer API (handler_api.php ishlatilmaydi)
-SEEN_SMS_API_URL = clean_url(
-    os.environ.get("SEEN_SMS_API_URL", ""), "https://seensms.uz/api/v1"
-)
+# Virtual nomer (agar alohida SMS API bo'lsa)
+SEEN_SMS_API_URL = clean_url(os.environ.get("SEEN_SMS_API_URL", ""), "")
 SEEN_SMS_API_KEY = os.environ.get("SEEN_SMS_API_KEY", "").strip()
 SMS_MARKUP_PCT = float(os.environ.get("SMS_MARKUP_PCT", "20"))
 SMS_SVC_TG = os.environ.get("SMS_SVC_TG", "tg").strip()
 SMS_SVC_WA = os.environ.get("SMS_SVC_WA", "wa").strip()
 SMS_SVC_YT = os.environ.get("SMS_SVC_YT", "yt").strip()
 
-SMS_SERVICE_MAP = {
-    "tg": SMS_SVC_TG,
-    "wa": SMS_SVC_WA,
-    "yt": SMS_SVC_YT,
-}
-
-SMS_COUNTRY_MAP = {
-    "175": os.environ.get("SMS_CN_UZ", "175").strip(),
-    "0": os.environ.get("SMS_CN_RU", "0").strip(),
-    "6": os.environ.get("SMS_CN_ID", "6").strip(),
-    "187": os.environ.get("SMS_CN_US", "187").strip(),
-}
+# Tayyor Telegram ochilgan nomerlar narxi (so'm)
+TG_ACCOUNT_PRICE = int(os.environ.get("TG_ACCOUNT_PRICE", "25000"))
 
 MAIN_MENU_BUTTONS = {
     "🔥 Nakrutka (SMM)",
     "📱 Virtual nomer",
+    "📲 Tayyor TG nomerlar",
     "💰 Balans",
     "📦 Buyurtmalarim",
     "📘 Qo‘llanma",
@@ -106,11 +95,23 @@ def init_db() -> sqlite3.Connection:
             country TEXT NOT NULL,
             activation_id TEXT NOT NULL,
             phone TEXT NOT NULL,
-            base_cost INTEGER NOT NULL DEFAULT 0,
             charged_cost INTEGER NOT NULL DEFAULT 0,
             status TEXT NOT NULL DEFAULT 'WAIT',
             code TEXT DEFAULT '',
             created_at INTEGER NOT NULL
+        )
+        """
+    )
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS tg_accounts (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            phone TEXT NOT NULL,
+            note TEXT DEFAULT '',
+            price INTEGER NOT NULL DEFAULT 0,
+            status TEXT NOT NULL DEFAULT 'FREE',
+            buyer_id INTEGER DEFAULT 0,
+            sold_at INTEGER DEFAULT 0
         )
         """
     )
@@ -121,6 +122,10 @@ def init_db() -> sqlite3.Connection:
 db = init_db()
 orders: dict[int, list[str]] = {}
 services_cache: list[dict] = []
+
+
+def is_admin(user_id: int) -> bool:
+    return bool(ADMIN_ID and user_id == ADMIN_ID)
 
 
 def get_balance(user_id: int) -> int:
@@ -148,8 +153,9 @@ def clear_user_steps(context: ContextTypes.DEFAULT_TYPE) -> None:
 def main_menu() -> ReplyKeyboardMarkup:
     keyboard = [
         [KeyboardButton("🔥 Nakrutka (SMM)"), KeyboardButton("📱 Virtual nomer")],
-        [KeyboardButton("💰 Balans"), KeyboardButton("📦 Buyurtmalarim")],
-        [KeyboardButton("📘 Qo‘llanma"), KeyboardButton("⚙️ Sozlamalar / Yordam")],
+        [KeyboardButton("📲 Tayyor TG nomerlar"), KeyboardButton("💰 Balans")],
+        [KeyboardButton("📦 Buyurtmalarim"), KeyboardButton("📘 Qo‘llanma")],
+        [KeyboardButton("⚙️ Sozlamalar / Yordam")],
     ]
     return ReplyKeyboardMarkup(keyboard, resize_keyboard=True)
 
@@ -185,90 +191,42 @@ def sms_countries_kb(srv: str) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(rows)
 
 
-def sms_active_kb(activation_id: str) -> InlineKeyboardMarkup:
-    return InlineKeyboardMarkup([
-        [
+def tg_accounts_kb(free_count: int) -> InlineKeyboardMarkup:
+    rows = []
+    if free_count > 0:
+        rows.append([
             InlineKeyboardButton(
-                "🔄 SMS kodni tekshirish", callback_data=f"sms_chk:{activation_id}"
-            ),
-            InlineKeyboardButton(
-                "❌ Bekor qilish", callback_data=f"sms_cancel:{activation_id}"
-            ),
-        ],
-        [InlineKeyboardButton("⬅️ Yopish", callback_data="close_menu")],
-    ])
+                f"🛒 1 ta TG nomer olish ({TG_ACCOUNT_PRICE:,} so‘m)",
+                callback_data="tgacc:buy",
+            )
+        ])
+    rows.append([InlineKeyboardButton("⬅️ Yopish", callback_data="close_menu")])
+    return InlineKeyboardMarkup(rows)
 
 
 def guide_kb() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup([
         [
             InlineKeyboardButton("🔥 SMM qo‘llanma", callback_data="guide:smm"),
-            InlineKeyboardButton("📱 Nomer qo‘llanma", callback_data="guide:sms"),
+            InlineKeyboardButton("📲 Tayyor TG nomer", callback_data="guide:tgacc"),
         ],
         [InlineKeyboardButton("⬅️ Yopish", callback_data="close_menu")],
     ])
 
 
-def apply_sms_markup(base_cost: float) -> int:
-    return max(1, int(round(base_cost * (1.0 + SMS_MARKUP_PCT / 100.0))))
-
-
 async def seen_sms_post(payload: dict) -> dict:
     if not SEEN_SMS_API_KEY or not SEEN_SMS_API_URL:
-        return {"error": "SEEN_SMS_API_KEY yoki SEEN_SMS_API_URL sozlanmagan"}
+        return {"error": "SMS API sozlanmagan"}
     data = {"key": SEEN_SMS_API_KEY, **payload}
     try:
         async with aiohttp.ClientSession() as session:
             async with session.post(SEEN_SMS_API_URL, data=data, timeout=25) as resp:
                 text = await resp.text()
-                logger.info("SeenSMS status=%s body=%s", resp.status, text[:400])
                 parsed = await resp.json(content_type=None)
                 return parsed if isinstance(parsed, dict) else {"raw": text}
     except Exception as exc:
-        logger.exception("SeenSMS API xatosi")
+        logger.exception("Seen SMS xatosi")
         return {"error": str(exc)}
-
-
-def resolve_sms_service(service_code: str) -> str:
-    return SMS_SERVICE_MAP.get(service_code, service_code)
-
-
-def resolve_sms_country(country: str) -> str:
-    return SMS_COUNTRY_MAP.get(country, country)
-
-
-async def seen_get_number(
-    service_code: str, country: str
-) -> tuple[str | None, str | None, float, str]:
-    api_service = resolve_sms_service(service_code)
-    api_country = resolve_sms_country(country)
-    res = await seen_sms_post({
-        "action": "numbers_get",
-        "service": api_service,
-        "country": api_country,
-    })
-    if "error" in res:
-        return None, None, 0.0, str(res["error"])
-
-    act_id = res.get("id") or res.get("activation_id") or res.get("order_id")
-    phone = res.get("number") or res.get("phone")
-    raw_cost = res.get("cost") or res.get("price") or 0
-    try:
-        base_cost = float(raw_cost)
-    except Exception:
-        base_cost = 0.0
-
-    if act_id and phone:
-        return str(act_id), str(phone), base_cost, "OK"
-    return None, None, base_cost, str(res)
-
-
-async def seen_get_status(activation_id: str) -> dict:
-    return await seen_sms_post({"action": "status", "order": activation_id})
-
-
-async def seen_cancel_number(activation_id: str) -> dict:
-    return await seen_sms_post({"action": "cancel", "order": activation_id})
 
 
 async def smm_get_services() -> list[dict]:
@@ -303,9 +261,7 @@ def select_balanced_services(all_services: list[dict], plat: str) -> list[dict]:
     normal = [s for s in plat_services if not is_premium_service(s)]
     premium = [s for s in plat_services if is_premium_service(s)]
     selected = normal[:6] + premium[:3]
-    if not selected:
-        selected = plat_services[:8]
-    return selected
+    return selected or plat_services[:8]
 
 
 def calc_rate_1k(svc: dict) -> float | None:
@@ -353,20 +309,27 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
 
 
 async def admin_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    if ADMIN_ID and update.effective_user.id != ADMIN_ID:
+    if not is_admin(update.effective_user.id):
         return
+    free_cnt = db.execute(
+        "SELECT COUNT(*) FROM tg_accounts WHERE status = 'FREE'"
+    ).fetchone()[0]
+    sold_cnt = db.execute(
+        "SELECT COUNT(*) FROM tg_accounts WHERE status = 'SOLD'"
+    ).fetchone()[0]
     await update.message.reply_text(
         "👨‍💻 <b>Admin panel (@kenzosmmbot)</b>\n"
         f"• Admin: <b>{ADMIN_USERNAME}</b>\n"
-        f"• SMM API: <b>{'OK' if SMM_API_KEY else 'YO‘Q'}</b>\n"
-        f"• Seen.uz SMS API: <b>{'OK' if SEEN_SMS_API_KEY else 'YO‘Q'}</b>\n"
-        f"• TG / WA / YT kodlari: <code>{SMS_SVC_TG}</code> / <code>{SMS_SVC_WA}</code> / <code>{SMS_SVC_YT}</code>",
+        f"• TopSMM API: <b>{'OK' if SMM_API_KEY else 'YO‘Q'}</b>\n"
+        f"• SMS API: <b>{'OK' if (SEEN_SMS_API_KEY and SEEN_SMS_API_URL) else 'YO‘Q'}</b>\n"
+        f"• Tayyor TG nomerlar: <b>{free_cnt}</b> bo‘sh | <b>{sold_cnt}</b> sotilgan\n"
+        "• Buyruqlar: <code>/addbal id summa</code>, <code>/addtg +99890... | izoh</code>",
         parse_mode="HTML",
     )
 
 
 async def addbal_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    if ADMIN_ID and update.effective_user.id != ADMIN_ID:
+    if not is_admin(update.effective_user.id):
         return
     if len(context.args) != 2:
         await update.message.reply_text(
@@ -378,6 +341,30 @@ async def addbal_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None
     new_bal = get_balance(uid) + amt
     set_balance(uid, new_bal)
     await update.message.reply_text(f"✅ {uid} balansiga +{amt:,} so‘m qo‘shildi.")
+
+
+async def addtg_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if not is_admin(update.effective_user.id):
+        return
+    raw = " ".join(context.args).strip()
+    if not raw:
+        await update.message.reply_text(
+            "Ishlatish: <code>/addtg +998901234567 | 2FA/session izoh</code>",
+            parse_mode="HTML",
+        )
+        return
+    if "|" in raw:
+        phone, note = [x.strip() for x in raw.split("|", 1)]
+    else:
+        phone, note = raw, ""
+    db.execute(
+        "INSERT INTO tg_accounts (phone, note, price, status) VALUES (?, ?, ?, 'FREE')",
+        (phone, note, TG_ACCOUNT_PRICE),
+    )
+    db.commit()
+    await update.message.reply_text(
+        f"✅ Tayyor TG nomer qo‘shildi: <code>{phone}</code>", parse_mode="HTML"
+    )
 
 
 async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -405,8 +392,7 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
             f"<b>{rate_1k:,.2f} / 1000</b>" if rate_1k is not None else "TopSMM saytidan"
         )
         await update.message.reply_text(
-            "🔢 Miqdorni kiriting (masalan: <code>100</code>, <code>500</code>, <code>1000</code>)\n"
-            f"💵 Narx: {rate_text}",
+            f"🔢 Miqdorni kiriting (masalan: <code>100</code>, <code>500</code>, <code>1000</code>)\n💵 Narx: {rate_text}",
             parse_mode="HTML",
         )
         return
@@ -418,7 +404,6 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
                 parse_mode="HTML",
             )
             return
-
         qty = int(msg)
         svc_id = str(context.user_data.get("smm_svc_id", ""))
         svc_name = str(context.user_data.get("smm_svc_name", "TopSMM xizmati"))
@@ -434,12 +419,9 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
 
         cost = max(1, int(round((qty * float(rate_1k)) / 1000.0)))
         bal = get_balance(user.id)
-
         if bal < cost:
             await update.message.reply_text(
-                "❌ Balans yetarli emas!\n"
-                f"💵 Kerak: <b>{cost:,} so‘m</b> | 💰 Sizda: <b>{bal:,} so‘m</b>\n"
-                f"Yordam: {ADMIN_USERNAME}",
+                f"❌ Balans yetarli emas!\n💵 Kerak: <b>{cost:,} so‘m</b> | 💰 Sizda: <b>{bal:,} so‘m</b>",
                 parse_mode="HTML",
             )
             return
@@ -458,10 +440,7 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
             f"#{order_id} | {svc_name[:28]} | {qty} | -{cost:,}"
         )
         await update.message.reply_text(
-            "✅ <b>Buyurtma yuborildi!</b>\n"
-            f"🆔 ID: <code>{order_id}</code>\n"
-            f"💵 Yechildi: <b>{cost:,} so‘m</b>\n"
-            f"💰 Qolgan balans: <b>{new_bal:,} so‘m</b>",
+            f"✅ <b>Buyurtma yuborildi!</b>\n🆔 ID: <code>{order_id}</code>\n💵 Yechildi: <b>{cost:,} so‘m</b>\n💰 Qolgan balans: <b>{new_bal:,} so‘m</b>",
             parse_mode="HTML",
         )
         return
@@ -474,34 +453,36 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
         )
     elif msg == "📱 Virtual nomer":
         await update.message.reply_text(
-            "📱 <b>Virtual nomer (Seen.uz)</b>\nServisni tanlang (Telegram, WhatsApp, YouTube):",
+            "📱 <b>Virtual nomer</b>\nServisni tanlang (Telegram, WhatsApp, YouTube):",
             parse_mode="HTML",
             reply_markup=sms_services_kb(),
+        )
+    elif msg == "📲 Tayyor TG nomerlar":
+        free_cnt = db.execute(
+            "SELECT COUNT(*) FROM tg_accounts WHERE status = 'FREE'"
+        ).fetchone()[0]
+        await update.message.reply_text(
+            "📲 <b>Tayyor Telegram ochilgan nomerlar</b>\n"
+            f"• Mavjud: <b>{free_cnt} ta</b>\n"
+            f"• Narxi: <b>{TG_ACCOUNT_PRICE:,} so‘m</b>",
+            parse_mode="HTML",
+            reply_markup=tg_accounts_kb(free_cnt),
         )
     elif msg == "💰 Balans":
         bal = get_balance(user.id)
         await update.message.reply_text(
-            f"💰 Joriy balans: <b>{bal:,} so‘m</b>\n"
-            f"Balansni to‘ldirish uchun {ADMIN_USERNAME} ga murojaat qiling.",
+            f"💰 Joriy balans: <b>{bal:,} so‘m</b>\nBalansni to‘ldirish uchun {ADMIN_USERNAME} ga murojaat qiling.",
             parse_mode="HTML",
         )
     elif msg == "📦 Buyurtmalarim":
-        sms_rows = db.execute(
-            "SELECT service, phone, charged_cost, status, code FROM sms_orders WHERE user_id = ? ORDER BY id DESC LIMIT 5",
+        tg_rows = db.execute(
+            "SELECT phone, price FROM tg_accounts WHERE buyer_id = ? AND status = 'SOLD' ORDER BY sold_at DESC LIMIT 5",
             (user.id,),
         ).fetchall()
-        user_orders = orders.get(user.id, [])
-        lines = []
-        for s, p, cost, st, c in sms_rows:
-            code_part = f" | kod: <code>{c}</code>" if c else ""
-            lines.append(f"• 📱 {s.upper()} <code>{p}</code> ({cost:,} so‘m, {st}){code_part}")
-        for x in user_orders[-5:]:
+        lines = [f"• 📲 TG nomer <code>{p}</code> ({pr:,} so‘m)" for p, pr in tg_rows]
+        for x in orders.get(user.id, [])[-5:]:
             lines.append(f"• {x}")
-        text = (
-            "📦 Hozircha bo‘sh."
-            if not lines
-            else "📦 <b>Buyurtmalar:</b>\n" + "\n".join(lines)
-        )
+        text = "📦 Hozircha bo‘sh." if not lines else "📦 <b>Buyurtmalar:</b>\n" + "\n".join(lines)
         await update.message.reply_text(text, parse_mode="HTML")
     elif msg == "📘 Qo‘llanma":
         await update.message.reply_text(
@@ -524,7 +505,7 @@ async def handle_callbacks(update: Update, context: ContextTypes.DEFAULT_TYPE) -
         await query.message.delete()
     elif data == "sms_back":
         await query.edit_message_text(
-            "📱 <b>Virtual nomer (Seen.uz)</b>\nServisni tanlang (Telegram, WhatsApp, YouTube):",
+            "📱 <b>Virtual nomer</b>\nServisni tanlang (Telegram, WhatsApp, YouTube):",
             parse_mode="HTML",
             reply_markup=sms_services_kb(),
         )
@@ -537,95 +518,57 @@ async def handle_callbacks(update: Update, context: ContextTypes.DEFAULT_TYPE) -
         )
     elif data.startswith("sms_buy:"):
         _, srv, country = data.split(":", 2)
-        act_id, phone, base_cost, info = await seen_get_number(srv, country)
-        if not act_id or not phone:
+        if not SEEN_SMS_API_KEY or not SEEN_SMS_API_URL:
             await query.edit_message_text(
-                f"⚠️ Nomer olinmadi (<b>{srv.upper()}</b>).\nSabab: <code>{info}</code>",
+                "⚠️ Virtual nomer uchun alohida SMS API hali ulanmagan.\n"
+                "Tayyor Telegram ochilgan nomerlar uchun <b>📲 Tayyor TG nomerlar</b> bo‘limidan foydalaning.",
                 parse_mode="HTML",
                 reply_markup=sms_countries_kb(srv),
             )
             return
-
-        charged = apply_sms_markup(base_cost) if base_cost > 0 else 0
-        bal = get_balance(user_id)
-        if charged > 0 and bal < charged:
-            await seen_cancel_number(act_id)
+        svc_code = {"tg": SMS_SVC_TG, "wa": SMS_SVC_WA, "yt": SMS_SVC_YT}.get(srv, srv)
+        res = await seen_sms_post({
+            "action": "numbers_get",
+            "service": svc_code,
+            "country": country,
+        })
+        act_id = res.get("id") or res.get("activation_id") or res.get("order_id")
+        phone = res.get("number") or res.get("phone")
+        if not act_id or not phone:
             await query.edit_message_text(
-                "❌ Balans yetarli emas, nomer avtomatik bekor qilindi.\n"
-                f"💵 Kerak: <b>{charged:,} so‘m</b> | 💰 Sizda: <b>{bal:,} so‘m</b>",
+                f"⚠️ Nomer olinmadi (<b>{srv.upper()}</b>).\nSabab: <code>{res.get('error') or res}</code>",
+                parse_mode="HTML",
+                reply_markup=sms_countries_kb(srv),
+            )
+            return
+        await query.edit_message_text(
+            f"✅ Nomer: <code>{phone}</code> | ID: <code>{act_id}</code>",
+            parse_mode="HTML",
+        )
+    elif data == "tgacc:buy":
+        bal = get_balance(user_id)
+        if bal < TG_ACCOUNT_PRICE:
+            await query.edit_message_text(
+                f"❌ Balans yetarli emas!\n💵 Kerak: <b>{TG_ACCOUNT_PRICE:,} so‘m</b> | 💰 Sizda: <b>{bal:,} so‘m</b>",
                 parse_mode="HTML",
             )
             return
-
-        if charged > 0:
-            set_balance(user_id, bal - charged)
-
+        row = db.execute(
+            "SELECT id, phone, note FROM tg_accounts WHERE status = 'FREE' ORDER BY id ASC LIMIT 1"
+        ).fetchone()
+        if not row:
+            await query.edit_message_text("⚠️ Hozircha bo‘sh tayyor TG nomer qolmagan.")
+            return
+        acc_id, phone, note = row
+        set_balance(user_id, bal - TG_ACCOUNT_PRICE)
         db.execute(
-            """
-            INSERT INTO sms_orders (
-                user_id, service, country, activation_id, phone, base_cost, charged_cost, status, created_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, 'WAIT', ?)
-            """,
-            (
-                user_id,
-                srv,
-                country,
-                act_id,
-                phone,
-                int(round(base_cost)),
-                charged,
-                int(time.time()),
-            ),
+            "UPDATE tg_accounts SET status = 'SOLD', buyer_id = ?, sold_at = ? WHERE id = ?",
+            (user_id, int(time.time()), acc_id),
         )
         db.commit()
+        note_line = f"\n• Ma’lumot: <code>{note}</code>" if note else ""
         await query.edit_message_text(
-            "✅ <b>Virtual nomer olindi (Seen.uz)!</b>\n"
-            f"• Servis: <b>{srv.upper()}</b>\n"
-            f"• Nomer: <code>{phone}</code>\n"
-            f"• Narx: <b>{charged:,} so‘m</b>\n"
-            f"• ID: <code>{act_id}</code>",
-            parse_mode="HTML",
-            reply_markup=sms_active_kb(act_id),
-        )
-    elif data.startswith("sms_chk:"):
-        act_id = data.split(":", 1)[1]
-        res = await seen_get_status(act_id)
-        code = str(res.get("code") or res.get("sms") or "").strip()
-        status_txt = str(res.get("status") or "").lower()
-        if code:
-            db.execute(
-                "UPDATE sms_orders SET status = 'RECEIVED', code = ? WHERE activation_id = ? AND user_id = ?",
-                (code, act_id, user_id),
-            )
-            db.commit()
-            await query.edit_message_text(
-                f"📩 <b>SMS kod keldi!</b>\n• ID: <code>{act_id}</code>\n• Kod: <code>{code}</code>",
-                parse_mode="HTML",
-            )
-        else:
-            await query.edit_message_text(
-                f"⏳ Kod hali kelmadi (holat: <code>{status_txt or 'wait'}</code>).",
-                parse_mode="HTML",
-                reply_markup=sms_active_kb(act_id),
-            )
-    elif data.startswith("sms_cancel:"):
-        act_id = data.split(":", 1)[1]
-        res = await seen_cancel_number(act_id)
-        row = db.execute(
-            "SELECT charged_cost, status FROM sms_orders WHERE activation_id = ? AND user_id = ?",
-            (act_id, user_id),
-        ).fetchone()
-        if row and row[1] == "WAIT":
-            refund = int(row[0] or 0)
-            if refund > 0:
-                set_balance(user_id, get_balance(user_id) + refund)
-            db.execute(
-                "UPDATE sms_orders SET status = 'CANCELLED' WHERE activation_id = ? AND user_id = ?",
-                (act_id, user_id),
-            )
-            db.commit()
-        await query.edit_message_text(
-            f"❌ Nomer bekor qilindi (<code>{act_id}</code>).\nJavob: <code>{res}</code>",
+            f"✅ <b>Tayyor TG nomer berildi!</b>\n• Nomer: <code>{phone}</code>{note_line}\n• Yechildi: <b>{TG_ACCOUNT_PRICE:,} so‘m</b>",
             parse_mode="HTML",
         )
     elif data.startswith("smm_plat:"):
@@ -680,9 +623,9 @@ async def handle_callbacks(update: Update, context: ContextTypes.DEFAULT_TYPE) -
         await query.edit_message_text(
             "📘 Platformani tanlang → Oddiy (👤) yoki Premium (⭐️) xizmatni oling → havola va miqdor yuboring."
         )
-    elif data == "guide:sms":
+    elif data == "guide:tgacc":
         await query.edit_message_text(
-            "📘 Servisni tanlang (Telegram, WhatsApp, YouTube) → davlatni bosing → nomer oling → SMS kodni tekshiring."
+            "📘 Admin <code>/addtg +99890... | izoh</code> bilan omborga nomer qo‘shadi, foydalanuvchi balansdan sotib oladi."
         )
 
 
@@ -695,6 +638,7 @@ async def run_all() -> None:
     tg_app.add_handler(CommandHandler("start", start))
     tg_app.add_handler(CommandHandler("admin", admin_cmd))
     tg_app.add_handler(CommandHandler("addbal", addbal_cmd))
+    tg_app.add_handler(CommandHandler("addtg", addtg_cmd))
     tg_app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, handle_text))
     tg_app.add_handler(CallbackQueryHandler(handle_callbacks))
 
