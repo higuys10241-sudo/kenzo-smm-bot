@@ -53,13 +53,13 @@ SMM_API_URL = clean_url(os.environ.get("SMM_API_URL", ""), "https://topsmm.uz/ap
 SMM_API_KEY = os.environ.get("SMM_API_KEY", "").strip()
 SMM_MARKUP_PCT = 20.0
 
-# Virtual nomer: Vak-SMS API (+40% ustama hisobda saqlanadi, matnda ko'rsatilmaydi)
+# Virtual nomer: Vak-SMS API
 VAKSMS_API_URL = clean_url(os.environ.get("VAKSMS_API_URL", ""), "https://vak-sms.com/api")
 VAKSMS_API_KEY = os.environ.get("VAKSMS_API_KEY", "").strip()
 SMS_MARKUP_PCT = float(os.environ.get("SMS_MARKUP_PCT", "40"))
 VAKSMS_TG_PRICE = int(os.environ.get("VAKSMS_TG_PRICE", "25000"))
 
-# To'lov: Checkout.uz API v1 (/create_payment + /status_payment + webhook)
+# To'lov: Checkout.uz API v1
 CHECKOUT_API_URL = clean_url(os.environ.get("CHECKOUT_API_URL", ""), "")
 CHECKOUT_STATUS_URL = clean_url(
     os.environ.get("CHECKOUT_STATUS_URL", ""),
@@ -94,13 +94,11 @@ SMS_COUNTRIES = [
     ("🇩🇪 Germaniya", "de"),
 ]
 
-# Servis bo'yicha belgilangan narxlar (so'm)
 SMS_SERVICE_PRICES = {
     "go": 500,
     "wa": 12000,
 }
 
-# Davlatlar bo'yicha belgilangan narxlar (so'm, masalan Telegram uchun)
 SMS_FIXED_PRICES = {
     "uz": 7000,
     "ru": 7000,
@@ -114,6 +112,52 @@ SMS_SERVICE_MAP = {
     "tg": "tg",
     "wa": "wa",
     "go": "go",
+}
+
+# Asosiy SMM xizmatlari (API'dagi ID bilan moslashtirish uchun env orqali ham berish mumkin)
+DEFAULT_SMM_PRESETS: dict[str, list[dict]] = {
+    "telegram": [
+        {
+            "service": os.environ.get("TG_SUB_SID", "tg_subs"),
+            "name": "Telegram obunachi",
+            "rate": 15000.0,
+            "is_preset": True,
+        },
+        {
+            "service": os.environ.get("TG_REACT_SID", "tg_reacts"),
+            "name": "Telegram reaksiya",
+            "rate": 5000.0,
+            "is_preset": True,
+        },
+    ],
+    "youtube": [
+        {
+            "service": os.environ.get("YT_VIEW_SID", "yt_views"),
+            "name": "YouTube prosmotr",
+            "rate": 6000.0,
+            "is_preset": True,
+        },
+        {
+            "service": os.environ.get("YT_LIKE_SID", "yt_likes"),
+            "name": "YouTube like",
+            "rate": 8000.0,
+            "is_preset": True,
+        },
+        {
+            "service": os.environ.get("YT_SUB_SID", "yt_subs"),
+            "name": "YouTube obuna",
+            "rate": 35000.0,
+            "is_preset": True,
+        },
+    ],
+    "instagram": [
+        {
+            "service": os.environ.get("IG_VIEW_SID", "ig_views"),
+            "name": "Instagram prosmotr",
+            "rate": 3000.0,
+            "is_preset": True,
+        },
+    ],
 }
 
 DB_PATH = os.environ.get("DB_PATH", "bot_data.db")
@@ -261,6 +305,10 @@ def set_balance(user_id: int, amount: int) -> None:
             """,
             (user_id, final_amount),
         )
+
+
+def apply_smm_markup(base_rate_1k: float) -> float:
+    return round(float(base_rate_1k) * (1.0 + SMM_MARKUP_PCT / 100.0), 2)
 
 
 def get_sms_price(srv: str, country: str, base_price: float = 0.0) -> int:
@@ -706,11 +754,44 @@ def is_premium_service(svc: dict) -> bool:
 
 def select_balanced_services(all_services: list[dict], plat: str) -> list[dict]:
     plat_l = plat.lower()
+    presets = DEFAULT_SMM_PRESETS.get(plat_l, [])
+
     plat_services = [
         svc
         for svc in all_services
         if plat_l in f"{svc.get('name', '')} {svc.get('category', '')}".lower()
     ]
+
+    if plat_l == "telegram":
+        picked_api: list[dict] = []
+        for kw in ("sub", "member", "obuna", "react", "reaksiya"):
+            match = next(
+                (s for s in plat_services if kw in f"{s.get('name', '')}".lower()),
+                None,
+            )
+            if match and match not in picked_api:
+                picked_api.append(match)
+        return presets + picked_api[:3]
+
+    if plat_l == "youtube":
+        picked_api: list[dict] = []
+        for kw in ("view", "prosmotr", "like", "sub", "obuna"):
+            match = next(
+                (s for s in plat_services if kw in f"{s.get('name', '')}".lower()),
+                None,
+            )
+            if match and match not in picked_api:
+                picked_api.append(match)
+        return presets + picked_api[:3]
+
+    if plat_l == "instagram":
+        view_api = [
+            s
+            for s in plat_services
+            if any(k in f"{s.get('name', '')}".lower() for k in ("view", "prosmotr", "reels"))
+        ]
+        return presets + view_api[:4]
+
     normal = [s for s in plat_services if not is_premium_service(s)]
     premium = [s for s in plat_services if is_premium_service(s)]
     selected = normal[:6] + premium[:3]
@@ -721,7 +802,7 @@ def calc_rate_1k(svc: dict) -> float | None:
     try:
         raw_rate = float(svc.get("rate", 0))
         if raw_rate > 0:
-            return round(raw_rate * (1.0 + SMM_MARKUP_PCT / 100.0), 2)
+            return apply_smm_markup(raw_rate)
     except Exception:
         pass
     return None
@@ -730,6 +811,10 @@ def calc_rate_1k(svc: dict) -> float | None:
 async def smm_create_order(service_id: str, link: str, quantity: int) -> dict:
     if not SMM_API_KEY:
         return {"error": "SMM_API_KEY sozlanmagan"}
+    if str(service_id).startswith(("tg_", "yt_", "ig_")):
+        return {
+            "error": "Bu xizmat uchun TopSMM service ID (TG_SUB_SID / TG_REACT_SID / YT_* / IG_VIEW_SID) sozlanmagan"
+        }
     payload = {
         "key": SMM_API_KEY,
         "action": "add",
@@ -1187,8 +1272,13 @@ async def handle_callbacks(update: Update, context: ContextTypes.DEFAULT_TYPE) -
         _, srv, country = data.split(":", 2)
         act_id, phone, charged, info = await vak_get_number(srv, country)
         if not act_id or not phone:
+            hint = (
+                "Bu davlatda hozir bo‘sh nomer yo‘q, boshqa davlatni tanlang."
+                if info == "noNumber"
+                else f"Sabab: <code>{info}</code>"
+            )
             await query.edit_message_text(
-                f"⚠️ Nomer olinmadi (<b>{srv.upper()}</b>).\nSabab: <code>{info}</code>",
+                f"⚠️ Nomer olinmadi (<b>{srv.upper()}</b>).\n{hint}",
                 parse_mode="HTML",
                 reply_markup=sms_countries_kb(srv),
             )
@@ -1276,8 +1366,13 @@ async def handle_callbacks(update: Update, context: ContextTypes.DEFAULT_TYPE) -
             if rate_1k is None:
                 continue
             sid = str(svc.get("service"))
-            tag = "⭐️" if is_premium_service(svc) else "👤"
-            name = str(svc.get("name", "Xizmat"))[:26]
+            tag = (
+                "📣" if plat == "telegram"
+                else ("🎬" if plat == "youtube"
+                else ("📸" if plat == "instagram"
+                else ("⭐️" if is_premium_service(svc) else "👤")))
+            )
+            name = str(svc.get("name", "Xizmat"))[:28]
             rows.append([
                 InlineKeyboardButton(
                     f"{tag} {name} ({rate_1k:,.2f}/1k)", callback_data=f"smm_svc:{sid}"
@@ -1288,13 +1383,19 @@ async def handle_callbacks(update: Update, context: ContextTypes.DEFAULT_TYPE) -
             return
         rows.append([InlineKeyboardButton("⬅️ Yopish", callback_data="close_menu")])
         await query.edit_message_text(
-            f"🔥 <b>{plat.upper()}</b> — Oddiy (👤) va Premium (⭐️):",
+            f"🔥 <b>{plat.upper()}</b> xizmatlari:",
             parse_mode="HTML",
             reply_markup=InlineKeyboardMarkup(rows),
         )
     elif data.startswith("smm_svc:"):
         sid = data.split(":", 1)[1]
-        svc = next((s for s in services_cache if str(s.get("service")) == sid), {})
+        svc = next((s for s in services_cache if str(s.get("service")) == sid), None)
+        if not svc:
+            for preset_list in DEFAULT_SMM_PRESETS.values():
+                svc = next((s for s in preset_list if str(s.get("service")) == sid), None)
+                if svc:
+                    break
+        svc = svc or {}
         rate_1k = calc_rate_1k(svc)
         if rate_1k is None:
             await query.edit_message_text("⚠️ Xizmat narxi topilmadi.")
@@ -1311,7 +1412,7 @@ async def handle_callbacks(update: Update, context: ContextTypes.DEFAULT_TYPE) -
         )
     elif data == "guide:smm":
         await query.edit_message_text(
-            "📘 Platformani tanlang → Oddiy (👤) yoki Premium (⭐️) xizmatni oling → havola va miqdor yuboring."
+            "📘 Platformani tanlang → kerakli xizmatni oling → havola va miqdor yuboring."
         )
     elif data == "guide:sms":
         await query.edit_message_text(
