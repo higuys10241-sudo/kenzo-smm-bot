@@ -56,6 +56,12 @@ VAKSMS_API_KEY = os.environ.get("VAKSMS_API_KEY", "").strip()
 SMS_MARKUP_PCT = float(os.environ.get("SMS_MARKUP_PCT", "20"))
 VAKSMS_TG_PRICE = int(os.environ.get("VAKSMS_TG_PRICE", "25000"))
 
+# To'lov: Checkout.uz
+CHECKOUT_API_URL = clean_url(os.environ.get("CHECKOUT_API_URL", ""), "")
+CHECKOUT_API_KEY = os.environ.get("CHECKOUT_API_KEY", "").strip()
+CHECKOUT_WEBHOOK_SECRET = os.environ.get("CHECKOUT_WEBHOOK_SECRET", "").strip()
+CHECKOUT_MIN_AMOUNT = int(os.environ.get("CHECKOUT_MIN_AMOUNT", "5000"))
+
 MAIN_MENU_BUTTONS = {
     "🔥 Nakrutka (SMM)",
     "📱 Virtual nomer",
@@ -102,6 +108,18 @@ def init_db() -> sqlite3.Connection:
         )
         """
     )
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS payments (
+            invoice_id TEXT PRIMARY KEY,
+            user_id INTEGER NOT NULL,
+            amount INTEGER NOT NULL,
+            status TEXT NOT NULL DEFAULT 'PENDING',
+            created_at INTEGER NOT NULL,
+            paid_at INTEGER DEFAULT 0
+        )
+        """
+    )
     conn.commit()
     return conn
 
@@ -135,6 +153,7 @@ def set_balance(user_id: int, amount: int) -> None:
 
 def clear_user_steps(context: ContextTypes.DEFAULT_TYPE) -> None:
     context.user_data.pop("smm_step", None)
+    context.user_data.pop("pay_step", None)
 
 
 def main_menu() -> ReplyKeyboardMarkup:
@@ -144,6 +163,17 @@ def main_menu() -> ReplyKeyboardMarkup:
         [KeyboardButton("📘 Qo‘llanma"), KeyboardButton("⚙️ Sozlamalar / Yordam")],
     ]
     return ReplyKeyboardMarkup(keyboard, resize_keyboard=True)
+
+
+def balance_kb() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup([
+        [
+            InlineKeyboardButton(
+                "💳 Balans to‘ldirish (Checkout.uz)", callback_data="pay:start"
+            )
+        ],
+        [InlineKeyboardButton("⬅️ Yopish", callback_data="close_menu")],
+    ])
 
 
 def smm_platforms_kb() -> InlineKeyboardMarkup:
@@ -199,6 +229,58 @@ def guide_kb() -> InlineKeyboardMarkup:
         ],
         [InlineKeyboardButton("⬅️ Yopish", callback_data="close_menu")],
     ])
+
+
+async def checkout_create_invoice(user_id: int, amount: int) -> tuple[str | None, str | None, str]:
+    if not CHECKOUT_API_URL or not CHECKOUT_API_KEY:
+        return None, None, "CHECKOUT_API_URL yoki CHECKOUT_API_KEY sozlanmagan"
+    order_id = f"kenzo_{user_id}_{int(time.time())}"
+    payload = {
+        "order_id": order_id,
+        "amount": amount,
+        "currency": "UZS",
+        "user_id": user_id,
+    }
+    headers = {"Authorization": f"Bearer {CHECKOUT_API_KEY}"}
+    try:
+        async with aiohttp.ClientSession() as session:
+            async with session.post(
+                CHECKOUT_API_URL, json=payload, headers=headers, timeout=25
+            ) as resp:
+                text = await resp.text()
+                logger.info("Checkout status=%s body=%s", resp.status, text[:300])
+                data = await resp.json(content_type=None)
+                if not isinstance(data, dict):
+                    return None, None, "Noto‘g‘ri API javobi"
+                inv_id = str(data.get("invoice_id") or data.get("id") or order_id)
+                pay_url = data.get("pay_url") or data.get("payment_url") or data.get("url")
+                if pay_url:
+                    return inv_id, str(pay_url), "OK"
+                return None, None, str(data.get("error") or data.get("message") or data)
+    except Exception as exc:
+        logger.exception("Checkout create xatosi")
+        return None, None, str(exc)
+
+
+def mark_payment_paid(invoice_id: str) -> tuple[bool, int, int]:
+    row = db.execute(
+        "SELECT user_id, amount, status FROM payments WHERE invoice_id = ?",
+        (invoice_id,),
+    ).fetchone()
+    if not row:
+        return False, 0, 0
+    uid, amt, status = int(row[0]), int(row[1]), str(row[2])
+    if status == "PAID":
+        return False, uid, amt
+    cur = db.execute(
+        "UPDATE payments SET status = 'PAID', paid_at = ? WHERE invoice_id = ? AND status != 'PAID'",
+        (int(time.time()), invoice_id),
+    )
+    if cur.rowcount > 0:
+        set_balance(uid, get_balance(uid) + amt)
+        db.commit()
+        return True, uid, amt
+    return False, uid, amt
 
 
 async def vak_get(endpoint: str, params: dict) -> dict:
@@ -344,7 +426,7 @@ async def admin_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         f"• Admin: <b>{ADMIN_USERNAME}</b>\n"
         f"• TopSMM API: <b>{'OK' if SMM_API_KEY else 'YO‘Q'}</b>\n"
         f"• Vak-SMS API: <b>{'OK' if VAKSMS_API_KEY else 'YO‘Q'}</b>\n"
-        f"• Vak-SMS URL: <code>{VAKSMS_API_URL}</code>\n"
+        f"• Checkout.uz: <b>{'OK' if (CHECKOUT_API_URL and CHECKOUT_API_KEY) else 'YO‘Q'}</b>\n"
         "• Buyruq: <code>/addbal id summa</code>",
         parse_mode="HTML",
     )
@@ -371,6 +453,41 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
 
     if msg in MAIN_MENU_BUTTONS:
         clear_user_steps(context)
+
+    if context.user_data.get("pay_step") == "amount":
+        if not msg.isdigit() or int(msg) < CHECKOUT_MIN_AMOUNT:
+            await update.message.reply_text(
+                f"⚠️ Summa kamida <b>{CHECKOUT_MIN_AMOUNT:,} so‘m</b> bo‘lsin.",
+                parse_mode="HTML",
+            )
+            return
+        amount = int(msg)
+        context.user_data.pop("pay_step", None)
+        inv_id, pay_url, info = await checkout_create_invoice(user.id, amount)
+        if not inv_id or not pay_url:
+            await update.message.reply_text(
+                f"⚠️ Checkout.uz hisob yaratmadi: <code>{info}</code>",
+                parse_mode="HTML",
+            )
+            return
+        db.execute(
+            "INSERT OR IGNORE INTO payments (invoice_id, user_id, amount, status, created_at) VALUES (?, ?, ?, 'PENDING', ?)",
+            (inv_id, user.id, amount, int(time.time())),
+        )
+        db.commit()
+        kb = InlineKeyboardMarkup([
+            [InlineKeyboardButton("🌐 To‘lovga o‘tish", url=pay_url)],
+            [InlineKeyboardButton("⬅️ Yopish", callback_data="close_menu")],
+        ])
+        await update.message.reply_text(
+            f"💳 <b>Hisob yaratildi</b>\n"
+            f"• ID: <code>{inv_id}</code>\n"
+            f"• Summa: <b>{amount:,} so‘m</b>\n"
+            "To‘lov tasdiqlangach balans avtomatik qo‘shiladi.",
+            parse_mode="HTML",
+            reply_markup=kb,
+        )
+        return
 
     if context.user_data.get("smm_step") == "link":
         if not (
@@ -458,8 +575,10 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
     elif msg == "💰 Balans":
         bal = get_balance(user.id)
         await update.message.reply_text(
-            f"💰 Joriy balans: <b>{bal:,} so‘m</b>\nBalansni to‘ldirish uchun {ADMIN_USERNAME} ga murojaat qiling.",
+            f"💰 Joriy balans: <b>{bal:,} so‘m</b>\n"
+            f"Balansni Checkout.uz orqali to‘ldiring yoki {ADMIN_USERNAME} ga murojaat qiling.",
             parse_mode="HTML",
+            reply_markup=balance_kb(),
         )
     elif msg == "📦 Buyurtmalarim":
         sms_rows = db.execute(
@@ -493,6 +612,18 @@ async def handle_callbacks(update: Update, context: ContextTypes.DEFAULT_TYPE) -
     if data == "close_menu":
         clear_user_steps(context)
         await query.message.delete()
+    elif data == "pay:start":
+        if not CHECKOUT_API_URL or not CHECKOUT_API_KEY:
+            await query.edit_message_text(
+                f"⚠️ Checkout.uz API hali sozlanmagan. Balans uchun {ADMIN_USERNAME} ga murojaat qiling.",
+                parse_mode="HTML",
+            )
+            return
+        context.user_data["pay_step"] = "amount"
+        await query.edit_message_text(
+            f"💳 To‘ldirmoqchi bo‘lgan summani kiriting (kamida <b>{CHECKOUT_MIN_AMOUNT:,} so‘m</b>):",
+            parse_mode="HTML",
+        )
     elif data == "sms_back":
         await query.edit_message_text(
             "📱 <b>Virtual nomer (Vak-SMS)</b>\nServisni tanlang (Telegram, WhatsApp, YouTube):",
@@ -641,6 +772,26 @@ async def handle_callbacks(update: Update, context: ContextTypes.DEFAULT_TYPE) -
         )
 
 
+async def checkout_webhook(request: web.Request) -> web.Response:
+    if CHECKOUT_WEBHOOK_SECRET:
+        provided = (
+            request.headers.get("X-Webhook-Secret")
+            or request.headers.get("Authorization", "").replace("Bearer ", "")
+        ).strip()
+        if provided != CHECKOUT_WEBHOOK_SECRET:
+            return web.json_response({"ok": False, "error": "unauthorized"}, status=401)
+    try:
+        payload = await request.json()
+    except Exception:
+        return web.json_response({"ok": False, "error": "invalid json"}, status=400)
+    status = str(payload.get("status", "")).lower()
+    inv_id = str(payload.get("invoice_id") or payload.get("order_id") or "")
+    credited = False
+    if status in ("paid", "success", "completed") and inv_id:
+        credited, _, _ = mark_payment_paid(inv_id)
+    return web.json_response({"ok": True, "credited": credited})
+
+
 async def health_handler(request: web.Request) -> web.Response:
     return web.Response(text="OK")
 
@@ -656,6 +807,7 @@ async def run_all() -> None:
     web_app = web.Application()
     web_app.router.add_get("/", health_handler)
     web_app.router.add_get("/health", health_handler)
+    web_app.router.add_post("/webhook/checkout", checkout_webhook)
 
     runner = web.AppRunner(web_app)
     await runner.setup()
