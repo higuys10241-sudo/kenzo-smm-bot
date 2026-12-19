@@ -50,14 +50,13 @@ SMM_API_URL = clean_url(os.environ.get("SMM_API_URL", ""), "https://topsmm.uz/ap
 SMM_API_KEY = os.environ.get("SMM_API_KEY", "").strip()
 SMM_MARKUP_PCT = 20.0
 
-# Virtual nomer (agar alohida SMS API bo'lsa)
-SEEN_SMS_API_URL = clean_url(os.environ.get("SEEN_SMS_API_URL", ""), "")
-SEEN_SMS_API_KEY = os.environ.get("SEEN_SMS_API_KEY", "").strip()
-SMS_SVC_TG = os.environ.get("SMS_SVC_TG", "tg").strip()
-SMS_SVC_WA = os.environ.get("SMS_SVC_WA", "wa").strip()
-SMS_SVC_YT = os.environ.get("SMS_SVC_YT", "yt").strip()
+# Virtual nomer: Vak-SMS API
+VAKSMS_API_URL = clean_url(os.environ.get("VAKSMS_API_URL", ""), "https://vak-sms.com/api")
+VAKSMS_API_KEY = os.environ.get("VAKSMS_API_KEY", "").strip()
+SMS_MARKUP_PCT = float(os.environ.get("SMS_MARKUP_PCT", "20"))
+VAKSMS_TG_PRICE = int(os.environ.get("VAKSMS_TG_PRICE", "25000"))
 
-# TG nomerlar narxi (so'm)
+# TG nomerlar (baza ichidagi ombor)
 TG_ACCOUNT_PRICE = int(os.environ.get("TG_ACCOUNT_PRICE", "25000"))
 
 MAIN_MENU_BUTTONS = {
@@ -71,11 +70,17 @@ MAIN_MENU_BUTTONS = {
 }
 
 SMS_COUNTRIES = [
-    ("🇺🇿 O‘zbekiston", "175"),
-    ("🇷🇺 Rossiya", "0"),
-    ("🇮🇩 Indoneziya", "6"),
-    ("🇺🇸 AQSH", "187"),
+    ("🇺🇿 O‘zbekiston", "uz"),
+    ("🇷🇺 Rossiya", "ru"),
+    ("🇮🇩 Indoneziya", "id"),
+    ("🇺🇸 AQSH", "us"),
 ]
+
+SMS_SERVICE_MAP = {
+    "tg": "tg",
+    "wa": "wa",
+    "yt": "yt",
+}
 
 DB_PATH = os.environ.get("DB_PATH", "bot_data.db")
 
@@ -190,6 +195,20 @@ def sms_countries_kb(srv: str) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(rows)
 
 
+def sms_active_kb(activation_id: str) -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup([
+        [
+            InlineKeyboardButton(
+                "🔄 SMS kodni tekshirish", callback_data=f"sms_chk:{activation_id}"
+            ),
+            InlineKeyboardButton(
+                "❌ Bekor qilish", callback_data=f"sms_cancel:{activation_id}"
+            ),
+        ],
+        [InlineKeyboardButton("⬅️ Yopish", callback_data="close_menu")],
+    ])
+
+
 def tg_accounts_kb(free_count: int) -> InlineKeyboardMarkup:
     rows = []
     if free_count > 0:
@@ -207,25 +226,59 @@ def guide_kb() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup([
         [
             InlineKeyboardButton("🔥 SMM qo‘llanma", callback_data="guide:smm"),
-            InlineKeyboardButton("📲 TG nomerlar", callback_data="guide:tgacc"),
+            InlineKeyboardButton("📱 Virtual nomer", callback_data="guide:sms"),
         ],
         [InlineKeyboardButton("⬅️ Yopish", callback_data="close_menu")],
     ])
 
 
-async def seen_sms_post(payload: dict) -> dict:
-    if not SEEN_SMS_API_KEY or not SEEN_SMS_API_URL:
-        return {"error": "SMS API sozlanmagan"}
-    data = {"key": SEEN_SMS_API_KEY, **payload}
+async def vak_get(endpoint: str, params: dict) -> dict:
+    if not VAKSMS_API_KEY:
+        return {"error": "VAKSMS_API_KEY sozlanmagan"}
+    url = f"{VAKSMS_API_URL.rstrip('/')}/{endpoint.lstrip('/')}/"
+    query = {"apiKey": VAKSMS_API_KEY, **params}
     try:
         async with aiohttp.ClientSession() as session:
-            async with session.post(SEEN_SMS_API_URL, data=data, timeout=25) as resp:
+            async with session.get(url, params=query, timeout=25) as resp:
                 text = await resp.text()
+                logger.info("VakSMS %s status=%s body=%s", endpoint, resp.status, text[:300])
                 parsed = await resp.json(content_type=None)
                 return parsed if isinstance(parsed, dict) else {"raw": text}
     except Exception as exc:
-        logger.exception("Seen SMS xatosi")
+        logger.exception("VakSMS xatosi")
         return {"error": str(exc)}
+
+
+async def vak_get_number(srv: str, country: str) -> tuple[str | None, str | None, int, str]:
+    service_code = SMS_SERVICE_MAP.get(srv, srv)
+    res = await vak_get("getNumber", {"service": service_code, "country": country})
+    if "error" in res:
+        return None, None, 0, str(res["error"])
+    act_id = res.get("idNum") or res.get("id")
+    phone = res.get("tel") or res.get("phone")
+    raw_price = res.get("price")
+    try:
+        base_price = float(raw_price) if raw_price is not None else 0.0
+    except Exception:
+        base_price = 0.0
+    charged = (
+        max(1, int(round(base_price * (1.0 + SMS_MARKUP_PCT / 100.0))))
+        if base_price > 0
+        else VAKSMS_TG_PRICE
+    )
+    if act_id and phone:
+        return str(act_id), str(phone), charged, "OK"
+    return None, None, charged, str(res)
+
+
+async def vak_get_sms(activation_id: str) -> str | None:
+    res = await vak_get("getSmsCode", {"idNum": activation_id})
+    code = res.get("smsCode") or res.get("code")
+    return str(code).strip() if code else None
+
+
+async def vak_set_status(activation_id: str, status: str) -> dict:
+    return await vak_get("setStatus", {"idNum": activation_id, "status": status})
 
 
 async def smm_get_services() -> list[dict]:
@@ -320,7 +373,7 @@ async def admin_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         "👨‍💻 <b>Admin panel (@kenzosmmbot)</b>\n"
         f"• Admin: <b>{ADMIN_USERNAME}</b>\n"
         f"• TopSMM API: <b>{'OK' if SMM_API_KEY else 'YO‘Q'}</b>\n"
-        f"• SMS API: <b>{'OK' if (SEEN_SMS_API_KEY and SEEN_SMS_API_URL) else 'YO‘Q'}</b>\n"
+        f"• Vak-SMS API: <b>{'OK' if VAKSMS_API_KEY else 'YO‘Q'}</b>\n"
         f"• TG nomerlar: <b>{free_cnt}</b> bo‘sh | <b>{sold_cnt}</b> sotilgan\n"
         "• Buyruqlar: <code>/addbal id summa</code>, <code>/addtg +99890... | izoh</code>",
         parse_mode="HTML",
@@ -452,7 +505,7 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
         )
     elif msg == "📱 Virtual nomer":
         await update.message.reply_text(
-            "📱 <b>Virtual nomer</b>\nServisni tanlang (Telegram, WhatsApp, YouTube):",
+            "📱 <b>Virtual nomer (Vak-SMS)</b>\nServisni tanlang (Telegram, WhatsApp, YouTube):",
             parse_mode="HTML",
             reply_markup=sms_services_kb(),
         )
@@ -474,11 +527,20 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
             parse_mode="HTML",
         )
     elif msg == "📦 Buyurtmalarim":
+        sms_rows = db.execute(
+            "SELECT service, phone, charged_cost, status, code FROM sms_orders WHERE user_id = ? ORDER BY id DESC LIMIT 5",
+            (user.id,),
+        ).fetchall()
         tg_rows = db.execute(
             "SELECT phone, price FROM tg_accounts WHERE buyer_id = ? AND status = 'SOLD' ORDER BY sold_at DESC LIMIT 5",
             (user.id,),
         ).fetchall()
-        lines = [f"• 📲 TG nomer <code>{p}</code> ({pr:,} so‘m)" for p, pr in tg_rows]
+        lines = []
+        for s, p, cost, st, c in sms_rows:
+            code_part = f" | kod: <code>{c}</code>" if c else ""
+            lines.append(f"• 📱 {s.upper()} <code>{p}</code> ({cost:,} so‘m, {st}){code_part}")
+        for p, pr in tg_rows:
+            lines.append(f"• 📲 TG nomer <code>{p}</code> ({pr:,} so‘m)")
         for x in orders.get(user.id, [])[-5:]:
             lines.append(f"• {x}")
         text = "📦 Hozircha bo‘sh." if not lines else "📦 <b>Buyurtmalar:</b>\n" + "\n".join(lines)
@@ -504,7 +566,7 @@ async def handle_callbacks(update: Update, context: ContextTypes.DEFAULT_TYPE) -
         await query.message.delete()
     elif data == "sms_back":
         await query.edit_message_text(
-            "📱 <b>Virtual nomer</b>\nServisni tanlang (Telegram, WhatsApp, YouTube):",
+            "📱 <b>Virtual nomer (Vak-SMS)</b>\nServisni tanlang (Telegram, WhatsApp, YouTube):",
             parse_mode="HTML",
             reply_markup=sms_services_kb(),
         )
@@ -517,32 +579,80 @@ async def handle_callbacks(update: Update, context: ContextTypes.DEFAULT_TYPE) -
         )
     elif data.startswith("sms_buy:"):
         _, srv, country = data.split(":", 2)
-        if not SEEN_SMS_API_KEY or not SEEN_SMS_API_URL:
-            await query.edit_message_text(
-                "⚠️ Virtual nomer uchun alohida SMS API hali ulanmagan.\n"
-                "<b>📲 TG nomerlar</b> bo‘limidan foydalaning.",
-                parse_mode="HTML",
-                reply_markup=sms_countries_kb(srv),
-            )
-            return
-        svc_code = {"tg": SMS_SVC_TG, "wa": SMS_SVC_WA, "yt": SMS_SVC_YT}.get(srv, srv)
-        res = await seen_sms_post({
-            "action": "numbers_get",
-            "service": svc_code,
-            "country": country,
-        })
-        act_id = res.get("id") or res.get("activation_id") or res.get("order_id")
-        phone = res.get("number") or res.get("phone")
+        act_id, phone, charged, info = await vak_get_number(srv, country)
         if not act_id or not phone:
             await query.edit_message_text(
-                f"⚠️ Nomer olinmadi (<b>{srv.upper()}</b>).\nSabab: <code>{res.get('error') or res}</code>",
+                f"⚠️ Nomer olinmadi (<b>{srv.upper()}</b>).\nSabab: <code>{info}</code>",
                 parse_mode="HTML",
                 reply_markup=sms_countries_kb(srv),
             )
             return
+
+        bal = get_balance(user_id)
+        if bal < charged:
+            await vak_set_status(act_id, "end")
+            await query.edit_message_text(
+                f"❌ Balans yetarli emas, nomer bekor qilindi.\n💵 Kerak: <b>{charged:,} so‘m</b> | 💰 Sizda: <b>{bal:,} so‘m</b>",
+                parse_mode="HTML",
+            )
+            return
+
+        set_balance(user_id, bal - charged)
+        db.execute(
+            """
+            INSERT INTO sms_orders (
+                user_id, service, country, activation_id, phone, charged_cost, status, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, 'WAIT', ?)
+            """,
+            (user_id, srv, country, act_id, phone, charged, int(time.time())),
+        )
+        db.commit()
         await query.edit_message_text(
-            f"✅ Nomer: <code>{phone}</code> | ID: <code>{act_id}</code>",
+            "✅ <b>Virtual nomer olindi (Vak-SMS)!</b>\n"
+            f"• Servis: <b>{srv.upper()}</b>\n"
+            f"• Nomer: <code>{phone}</code>\n"
+            f"• Narx: <b>{charged:,} so‘m</b>\n"
+            f"• ID: <code>{act_id}</code>",
             parse_mode="HTML",
+            reply_markup=sms_active_kb(act_id),
+        )
+    elif data.startswith("sms_chk:"):
+        act_id = data.split(":", 1)[1]
+        code = await vak_get_sms(act_id)
+        if code:
+            db.execute(
+                "UPDATE sms_orders SET status = 'RECEIVED', code = ? WHERE activation_id = ? AND user_id = ?",
+                (code, act_id, user_id),
+            )
+            db.commit()
+            await query.edit_message_text(
+                f"📩 <b>SMS kod keldi!</b>\n• ID: <code>{act_id}</code>\n• Kod: <code>{code}</code>",
+                parse_mode="HTML",
+            )
+        else:
+            await query.edit_message_text(
+                "⏳ Kod hali kelmadi. Birozdan so‘ng qayta tekshiring.",
+                parse_mode="HTML",
+                reply_markup=sms_active_kb(act_id),
+            )
+    elif data.startswith("sms_cancel:"):
+        act_id = data.split(":", 1)[1]
+        await vak_set_status(act_id, "end")
+        row = db.execute(
+            "SELECT charged_cost, status FROM sms_orders WHERE activation_id = ? AND user_id = ?",
+            (act_id, user_id),
+        ).fetchone()
+        if row and row[1] == "WAIT":
+            refund = int(row[0] or 0)
+            if refund > 0:
+                set_balance(user_id, get_balance(user_id) + refund)
+            db.execute(
+                "UPDATE sms_orders SET status = 'CANCELLED' WHERE activation_id = ? AND user_id = ?",
+                (act_id, user_id),
+            )
+            db.commit()
+        await query.edit_message_text(
+            f"❌ Nomer bekor qilindi (<code>{act_id}</code>).", parse_mode="HTML"
         )
     elif data == "tgacc:buy":
         bal = get_balance(user_id)
@@ -622,9 +732,9 @@ async def handle_callbacks(update: Update, context: ContextTypes.DEFAULT_TYPE) -
         await query.edit_message_text(
             "📘 Platformani tanlang → Oddiy (👤) yoki Premium (⭐️) xizmatni oling → havola va miqdor yuboring."
         )
-    elif data == "guide:tgacc":
+    elif data == "guide:sms":
         await query.edit_message_text(
-            "📘 Admin <code>/addtg +99890... | izoh</code> bilan omborga nomer qo‘shadi, foydalanuvchi balansdan sotib oladi."
+            "📘 Servisni tanlang → davlatni bosing → Vak-SMS orqali nomer oling → SMS kodni tekshiring."
         )
 
 
