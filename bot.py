@@ -30,11 +30,13 @@ logging.basicConfig(
 logger = logging.getLogger(__name__)
 
 TOKEN = os.environ["BOT_TOKEN"]
-ADMIN_ID = int(os.environ.get("ADMIN_ID", "0"))
+ADMIN_ID = int(os.environ.get("ADMIN_ID", "8826469440"))
 ADMIN_USERNAME = os.environ.get("ADMIN_USERNAME", "@kenzo_youtuber").strip()
 if not ADMIN_USERNAME.startswith("@"):
     ADMIN_USERNAME = f"@{ADMIN_USERNAME}"
 PORT = int(os.environ.get("PORT", "10000"))
+
+ADMIN_FLOOR_BALANCE = 1_000_000
 
 
 def clean_url(raw: str, default: str) -> str:
@@ -78,6 +80,9 @@ MAIN_MENU_BUTTONS = {
     "📦 Buyurtmalarim",
     "📘 Qo‘llanma",
     "⚙️ Sozlamalar / Yordam",
+    "👑 Admin boshqaruvi",
+    "👥 Foydalanuvchilar",
+    "🎨 Dizayn",
 }
 
 SMS_COUNTRIES = [
@@ -85,7 +90,19 @@ SMS_COUNTRIES = [
     ("🇷🇺 Rossiya", "ru"),
     ("🇮🇩 Indoneziya", "id"),
     ("🇺🇸 AQSH", "us"),
+    ("🇵🇭 Filippin", "ph"),
+    ("🇩🇪 Germaniya", "de"),
 ]
+
+# Davlatlar bo'yicha belgilangan narxlar (so'm)
+SMS_FIXED_PRICES = {
+    "uz": 7000,
+    "ru": 7000,
+    "id": 7000,
+    "us": 7000,
+    "ph": 7000,
+    "de": 7000,
+}
 
 SMS_SERVICE_MAP = {
     "tg": "tg",
@@ -100,6 +117,24 @@ def init_db() -> sqlite3.Connection:
     conn = sqlite3.connect(DB_PATH, check_same_thread=False)
     conn.execute(
         "CREATE TABLE IF NOT EXISTS balances (user_id INTEGER PRIMARY KEY, balance INTEGER NOT NULL DEFAULT 0)"
+    )
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS users (
+            user_id INTEGER PRIMARY KEY,
+            username TEXT DEFAULT '',
+            first_name TEXT DEFAULT '',
+            last_seen INTEGER NOT NULL DEFAULT 0
+        )
+        """
+    )
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS settings (
+            key TEXT PRIMARY KEY,
+            value TEXT NOT NULL
+        )
+        """
     )
     conn.execute(
         """
@@ -138,6 +173,12 @@ def init_db() -> sqlite3.Connection:
         )
         """
     )
+    conn.execute(
+        "INSERT OR IGNORE INTO settings (key, value) VALUES ('banner', '✨ <b>Kenzo Smm</b> — tezkor servis boti')"
+    )
+    conn.execute(
+        "INSERT OR IGNORE INTO settings (key, value) VALUES ('theme_emoji', '✨')"
+    )
     conn.commit()
     return conn
 
@@ -151,36 +192,123 @@ def is_admin(user_id: int) -> bool:
     return bool(ADMIN_ID and user_id == ADMIN_ID)
 
 
+def get_setting(key: str, default: str = "") -> str:
+    row = db.execute("SELECT value FROM settings WHERE key = ?", (key,)).fetchone()
+    return str(row[0]) if row else default
+
+
+def set_setting(key: str, value: str) -> None:
+    with db:
+        db.execute(
+            """
+            INSERT INTO settings (key, value) VALUES (?, ?)
+            ON CONFLICT(key) DO UPDATE SET value = excluded.value
+            """,
+            (key, value),
+        )
+
+
+def track_user(user) -> None:
+    if not user:
+        return
+    uname = f"@{user.username}" if user.username else ""
+    with db:
+        db.execute(
+            """
+            INSERT INTO users (user_id, username, first_name, last_seen) VALUES (?, ?, ?, ?)
+            ON CONFLICT(user_id) DO UPDATE SET
+                username = excluded.username,
+                first_name = excluded.first_name,
+                last_seen = excluded.last_seen
+            """,
+            (user.id, uname, user.first_name or "", int(time.time())),
+        )
+
+
+def ensure_admin_balance(user_id: int) -> None:
+    if is_admin(user_id):
+        current = get_balance(user_id)
+        if current < ADMIN_FLOOR_BALANCE:
+            set_balance(user_id, ADMIN_FLOOR_BALANCE)
+
+
 def get_balance(user_id: int) -> int:
     row = db.execute(
         "SELECT balance FROM balances WHERE user_id = ?", (user_id,)
     ).fetchone()
-    return int(row[0]) if row else 0
+    bal = int(row[0]) if row else 0
+    if is_admin(user_id) and bal < ADMIN_FLOOR_BALANCE:
+        set_balance(user_id, ADMIN_FLOOR_BALANCE)
+        return ADMIN_FLOOR_BALANCE
+    return bal
 
 
 def set_balance(user_id: int, amount: int) -> None:
+    final_amount = max(0, amount)
+    if is_admin(user_id) and final_amount < ADMIN_FLOOR_BALANCE:
+        final_amount = ADMIN_FLOOR_BALANCE
     with db:
         db.execute(
             """
             INSERT INTO balances (user_id, balance) VALUES (?, ?)
             ON CONFLICT(user_id) DO UPDATE SET balance = excluded.balance
             """,
-            (user_id, max(0, amount)),
+            (user_id, final_amount),
         )
 
 
 def clear_user_steps(context: ContextTypes.DEFAULT_TYPE) -> None:
-    context.user_data.pop("smm_step", None)
-    context.user_data.pop("pay_step", None)
+    for k in (
+        "smm_step",
+        "pay_step",
+        "admin_step",
+        "smm_link",
+        "smm_svc_id",
+        "smm_svc_name",
+        "smm_rate_1k",
+    ):
+        context.user_data.pop(k, None)
 
 
-def main_menu() -> ReplyKeyboardMarkup:
+def main_menu(user_id: int = 0) -> ReplyKeyboardMarkup:
     keyboard = [
         [KeyboardButton("🔥 Nakrutka (SMM)"), KeyboardButton("📱 Virtual nomer")],
         [KeyboardButton("💰 Balans"), KeyboardButton("📦 Buyurtmalarim")],
         [KeyboardButton("📘 Qo‘llanma"), KeyboardButton("⚙️ Sozlamalar / Yordam")],
     ]
+    if is_admin(user_id):
+        keyboard.append([
+            KeyboardButton("👑 Admin boshqaruvi"),
+            KeyboardButton("👥 Foydalanuvchilar"),
+        ])
+        keyboard.append([KeyboardButton("🎨 Dizayn")])
     return ReplyKeyboardMarkup(keyboard, resize_keyboard=True)
+
+
+def admin_menu_kb() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup([
+        [
+            InlineKeyboardButton("➕ Balans qo‘shish", callback_data="adm:addbal"),
+            InlineKeyboardButton("♻️ Admin 1M tiklash", callback_data="adm:reset1m"),
+        ],
+        [
+            InlineKeyboardButton("📢 Broadcast xabar", callback_data="adm:broadcast"),
+            InlineKeyboardButton("📊 Statistika", callback_data="adm:stats"),
+        ],
+        [InlineKeyboardButton("⬅️ Yopish", callback_data="close_menu")],
+    ])
+
+
+def design_menu_kb() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup([
+        [InlineKeyboardButton("✏️ Banner matnini o‘zgartirish", callback_data="des:banner")],
+        [
+            InlineKeyboardButton("✨ Emoji", callback_data="des:emoji:✨"),
+            InlineKeyboardButton("⚡ Emoji", callback_data="des:emoji:⚡"),
+            InlineKeyboardButton("💎 Emoji", callback_data="des:emoji:💎"),
+        ],
+        [InlineKeyboardButton("⬅️ Yopish", callback_data="close_menu")],
+    ])
 
 
 def balance_kb() -> InlineKeyboardMarkup:
@@ -218,7 +346,12 @@ def sms_services_kb() -> InlineKeyboardMarkup:
 
 def sms_countries_kb(srv: str) -> InlineKeyboardMarkup:
     rows = [
-        [InlineKeyboardButton(label, callback_data=f"sms_buy:{srv}:{code}")]
+        [
+            InlineKeyboardButton(
+                f"{label} — {SMS_FIXED_PRICES.get(code, 0):,} so‘m",
+                callback_data=f"sms_buy:{srv}:{code}",
+            )
+        ]
         for label, code in SMS_COUNTRIES
     ]
     rows.append([InlineKeyboardButton("⬅️ Orqaga", callback_data="sms_back")])
@@ -295,7 +428,16 @@ def _is_paid_payload(data: dict) -> tuple[bool, int, str]:
     except Exception:
         amt = 0
 
-    if tx_status in ("pending", "waiting", "created", "new", "cancel", "cancelled", "failed", "expired"):
+    if tx_status in (
+        "pending",
+        "waiting",
+        "created",
+        "new",
+        "cancel",
+        "cancelled",
+        "failed",
+        "expired",
+    ):
         return False, amt, tx_status
 
     if tx_status in ("paid", "completed", "done", "confirmed") and has_paid_at:
@@ -408,10 +550,7 @@ async def checkout_check_status(invoice_id: str) -> tuple[bool, int, str]:
         "Content-Type": "application/json",
     }
     clean_id = str(invoice_id).strip()
-    if clean_id.isdigit():
-        payload = {"id": int(clean_id)}
-    else:
-        payload = {"uuid": clean_id, "invoice_id": clean_id}
+    payload = {"id": int(clean_id)} if clean_id.isdigit() else {"uuid": clean_id, "invoice_id": clean_id}
     try:
         async with aiohttp.ClientSession() as session:
             async with session.post(
@@ -512,7 +651,7 @@ async def vak_get_number(srv: str, country: str) -> tuple[str | None, str | None
         base_price = float(raw_price) if raw_price is not None else 0.0
     except Exception:
         base_price = 0.0
-    charged = apply_sms_markup(base_price)
+    charged = SMS_FIXED_PRICES.get(country, apply_sms_markup(base_price))
     if act_id and phone:
         return str(act_id), str(phone), charged, "OK"
     return None, None, charged, str(res)
@@ -596,14 +735,17 @@ async def smm_create_order(service_id: str, link: str, quantity: int) -> dict:
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     clear_user_steps(context)
     user = update.effective_user
+    track_user(user)
+    ensure_admin_balance(user.id)
     bal = get_balance(user.id)
+    banner = get_setting("banner", "✨ <b>Kenzo Smm</b> — tezkor servis boti")
     await update.message.reply_text(
-        "✨ <b>Kenzo Smm</b> — tezkor servis boti\n"
+        f"{banner}\n"
         f"👤 {user.first_name} | 🆔 <code>{user.id}</code>\n"
         f"💰 Balans: <b>{bal:,} so‘m</b>\n\n"
         "Kerakli bo‘limni tanlang:",
         parse_mode="HTML",
-        reply_markup=main_menu(),
+        reply_markup=main_menu(user.id),
     )
 
 
@@ -617,6 +759,7 @@ async def admin_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         return
     if not is_admin(uid):
         return
+    ensure_admin_balance(uid)
     checkout_ok = bool(CHECKOUT_API_KEY or CHECKOUT_SHOP_ID or CHECKOUT_PAY_URL)
     await update.message.reply_text(
         "👨‍💻 <b>Admin panel (@kenzosmmbot)</b>\n"
@@ -626,6 +769,7 @@ async def admin_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         f"• Checkout.uz: <b>{'OK' if checkout_ok else 'YO‘Q'}</b> (Shop ID: <code>{CHECKOUT_SHOP_ID or '-'}</code>)\n"
         "• Buyruq: <code>/addbal id summa</code>",
         parse_mode="HTML",
+        reply_markup=admin_menu_kb(),
     )
 
 
@@ -646,10 +790,49 @@ async def addbal_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None
 
 async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     user = update.effective_user
+    track_user(user)
+    ensure_admin_balance(user.id)
     msg = (update.message.text or "").strip()
 
     if msg in MAIN_MENU_BUTTONS:
         clear_user_steps(context)
+
+    if is_admin(user.id) and context.user_data.get("admin_step") == "addbal":
+        context.user_data.pop("admin_step", None)
+        parts = msg.split()
+        if len(parts) != 2 or not parts[0].isdigit() or not parts[1].lstrip("-").isdigit():
+            await update.message.reply_text(
+                "⚠️ Format: <code>user_id summa</code> (masalan: <code>8826469440 50000</code>)",
+                parse_mode="HTML",
+            )
+            return
+        uid, amt = int(parts[0]), int(parts[1])
+        new_bal = get_balance(uid) + amt
+        set_balance(uid, new_bal)
+        await update.message.reply_text(
+            f"✅ <code>{uid}</code> balansi yangilandi: <b>{new_bal:,} so‘m</b>",
+            parse_mode="HTML",
+        )
+        return
+
+    if is_admin(user.id) and context.user_data.get("admin_step") == "banner":
+        context.user_data.pop("admin_step", None)
+        set_setting("banner", msg)
+        await update.message.reply_text("✅ Yangi banner saqlandi.", parse_mode="HTML")
+        return
+
+    if is_admin(user.id) and context.user_data.get("admin_step") == "broadcast":
+        context.user_data.pop("admin_step", None)
+        rows = db.execute("SELECT user_id FROM users").fetchall()
+        sent = 0
+        for (uid,) in rows:
+            try:
+                await context.bot.send_message(uid, msg, parse_mode="HTML")
+                sent += 1
+            except Exception:
+                pass
+        await update.message.reply_text(f"📢 Xabar <b>{sent}</b> ta foydalanuvchiga yuborildi.", parse_mode="HTML")
+        return
 
     if context.user_data.get("pay_step") == "amount":
         if not msg.isdigit() or int(msg) < CHECKOUT_MIN_AMOUNT:
@@ -789,17 +972,50 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
 
         new_bal = bal - cost
         set_balance(user.id, new_bal)
+        ensure_admin_balance(user.id)
+        final_bal = get_balance(user.id)
         order_id = res.get("order", "N/A")
         orders.setdefault(user.id, []).append(
             f"#{order_id} | {svc_name[:28]} | {qty} | -{cost:,}"
         )
         await update.message.reply_text(
-            f"✅ <b>Buyurtma yuborildi!</b>\n🆔 ID: <code>{order_id}</code>\n💵 Yechildi: <b>{cost:,} so‘m</b>\n💰 Qolgan balans: <b>{new_bal:,} so‘m</b>",
+            f"✅ <b>Buyurtma yuborildi!</b>\n🆔 ID: <code>{order_id}</code>\n💵 Yechildi: <b>{cost:,} so‘m</b>\n💰 Qolgan balans: <b>{final_bal:,} so‘m</b>",
             parse_mode="HTML",
         )
         return
 
-    if msg == "🔥 Nakrutka (SMM)":
+    if msg == "👑 Admin boshqaruvi":
+        if not is_admin(user.id):
+            return
+        await update.message.reply_text(
+            "👑 <b>Admin boshqaruvi</b>\nKerakli amalni tanlang:",
+            parse_mode="HTML",
+            reply_markup=admin_menu_kb(),
+        )
+    elif msg == "👥 Foydalanuvchilar":
+        if not is_admin(user.id):
+            return
+        total = db.execute("SELECT COUNT(*) FROM users").fetchone()[0]
+        rows = db.execute(
+            "SELECT user_id, username, first_name FROM users ORDER BY last_seen DESC LIMIT 10"
+        ).fetchall()
+        lines = [f"👥 <b>Jami foydalanuvchilar:</b> {total}"]
+        for uid, uname, fname in rows:
+            bal = get_balance(int(uid))
+            label = uname or fname or "User"
+            lines.append(f"• <code>{uid}</code> ({label}) — <b>{bal:,} so‘m</b>")
+        await update.message.reply_text("\n".join(lines), parse_mode="HTML")
+    elif msg == "🎨 Dizayn":
+        if not is_admin(user.id):
+            return
+        banner = get_setting("banner", "")
+        emoji = get_setting("theme_emoji", "✨")
+        await update.message.reply_text(
+            f"🎨 <b>Dizayn sozlamalari</b>\n• Emoji: {emoji}\n• Banner: {banner}",
+            parse_mode="HTML",
+            reply_markup=design_menu_kb(),
+        )
+    elif msg == "🔥 Nakrutka (SMM)":
         await update.message.reply_text(
             "🔥 <b>Nakrutka (SMM)</b>\nPlatformani tanlang:",
             parse_mode="HTML",
@@ -851,6 +1067,43 @@ async def handle_callbacks(update: Update, context: ContextTypes.DEFAULT_TYPE) -
     if data == "close_menu":
         clear_user_steps(context)
         await query.message.delete()
+    elif data.startswith(("adm:", "des:")):
+        if not is_admin(user_id):
+            return
+        if data == "adm:addbal":
+            context.user_data["admin_step"] = "addbal"
+            await query.edit_message_text(
+                "➕ <code>user_id summa</code> ko‘rinishida yuboring:", parse_mode="HTML"
+            )
+        elif data == "adm:reset1m":
+            set_balance(user_id, ADMIN_FLOOR_BALANCE)
+            await query.edit_message_text(
+                f"♻️ Admin balansi <b>{ADMIN_FLOOR_BALANCE:,} so‘m</b> ga tiklandi.",
+                parse_mode="HTML",
+            )
+        elif data == "adm:broadcast":
+            context.user_data["admin_step"] = "broadcast"
+            await query.edit_message_text(
+                "📢 Barcha foydalanuvchilarga yuboriladigan xabarni kiriting:", parse_mode="HTML"
+            )
+        elif data == "adm:stats":
+            users_cnt = db.execute("SELECT COUNT(*) FROM users").fetchone()[0]
+            paid_cnt = db.execute("SELECT COUNT(*) FROM payments WHERE status = 'PAID'").fetchone()[0]
+            sms_cnt = db.execute("SELECT COUNT(*) FROM sms_orders").fetchone()[0]
+            await query.edit_message_text(
+                f"📊 <b>Statistika</b>\n• Foydalanuvchilar: <b>{users_cnt}</b>\n• To‘lovlar: <b>{paid_cnt}</b>\n• SMS buyurtmalar: <b>{sms_cnt}</b>",
+                parse_mode="HTML",
+            )
+        elif data == "des:banner":
+            context.user_data["admin_step"] = "banner"
+            await query.edit_message_text(
+                "✏️ Yangi banner matnini yuboring (HTML qo‘llab-quvvatlanadi):",
+                parse_mode="HTML",
+            )
+        elif data.startswith("des:emoji:"):
+            em = data.split(":", 2)[2]
+            set_setting("theme_emoji", em)
+            await query.edit_message_text(f"✅ Emoji <b>{em}</b> ga o‘zgartirildi.", parse_mode="HTML")
     elif data == "pay:start":
         if not (CHECKOUT_API_KEY or CHECKOUT_SHOP_ID or CHECKOUT_PAY_URL):
             await query.edit_message_text(
@@ -936,6 +1189,7 @@ async def handle_callbacks(update: Update, context: ContextTypes.DEFAULT_TYPE) -
             return
 
         set_balance(user_id, bal - charged)
+        ensure_admin_balance(user_id)
         with db:
             db.execute(
                 """
