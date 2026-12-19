@@ -51,10 +51,10 @@ SMM_API_URL = clean_url(os.environ.get("SMM_API_URL", ""), "https://topsmm.uz/ap
 SMM_API_KEY = os.environ.get("SMM_API_KEY", "").strip()
 SMM_MARKUP_PCT = 20.0
 
-# Virtual nomer: Vak-SMS API
+# Virtual nomer: Vak-SMS API (+40% ustama hisobda saqlanadi, matnda ko'rsatilmaydi)
 VAKSMS_API_URL = clean_url(os.environ.get("VAKSMS_API_URL", ""), "https://vak-sms.com/api")
 VAKSMS_API_KEY = os.environ.get("VAKSMS_API_KEY", "").strip()
-SMS_MARKUP_PCT = float(os.environ.get("SMS_MARKUP_PCT", "20"))
+SMS_MARKUP_PCT = float(os.environ.get("SMS_MARKUP_PCT", "40"))
 VAKSMS_TG_PRICE = int(os.environ.get("VAKSMS_TG_PRICE", "25000"))
 
 # To'lov: Checkout.uz API v1 (/create_payment + /status_payment + webhook)
@@ -456,6 +456,12 @@ async def vak_get(endpoint: str, params: dict) -> dict:
         return {"error": str(exc)}
 
 
+def apply_sms_markup(base_price: float) -> int:
+    if base_price <= 0:
+        return max(1, int(round(VAKSMS_TG_PRICE * (1.0 + SMS_MARKUP_PCT / 100.0))))
+    return max(1, int(round(base_price * (1.0 + SMS_MARKUP_PCT / 100.0))))
+
+
 async def vak_get_number(srv: str, country: str) -> tuple[str | None, str | None, int, str]:
     service_code = SMS_SERVICE_MAP.get(srv, srv)
     res = await vak_get("getNumber", {"service": service_code, "country": country})
@@ -468,11 +474,7 @@ async def vak_get_number(srv: str, country: str) -> tuple[str | None, str | None
         base_price = float(raw_price) if raw_price is not None else 0.0
     except Exception:
         base_price = 0.0
-    charged = (
-        max(1, int(round(base_price * (1.0 + SMS_MARKUP_PCT / 100.0))))
-        if base_price > 0
-        else VAKSMS_TG_PRICE
-    )
+    charged = apply_sms_markup(base_price)
     if act_id and phone:
         return str(act_id), str(phone), charged, "OK"
     return None, None, charged, str(res)
