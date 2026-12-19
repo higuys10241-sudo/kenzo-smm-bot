@@ -1,9 +1,8 @@
 import asyncio
-import hashlib
-import hmac
-import json
 import logging
 import os
+import sqlite3
+import time
 import aiohttp
 from aiohttp import web
 from telegram import (
@@ -36,29 +35,17 @@ if not ADMIN_USERNAME.startswith("@"):
 PORT = int(os.environ.get("PORT", "10000"))
 
 # TopSMM / SMM API (faqat saytdagi narx + 20% ustama)
-SMM_API_URL = os.environ.get("SMM_API_URL", "https://topsmm.uz/api/v2")
-SMM_API_KEY = os.environ.get("SMM_API_KEY", "")
+SMM_API_URL = os.environ.get("SMM_API_URL", "https://topsmm.uz/api/v2").strip()
+SMM_API_KEY = os.environ.get("SMM_API_KEY", "").strip()
 SMM_MARKUP_PCT = 20.0
 
-# Virtual nomer (SMS) API
-SMS_API_URL = os.environ.get(
-    "SMS_API_URL", "https://sms-provider.example/stubs/handler_api.php"
-)
-SMS_API_KEY = os.environ.get("SMS_API_KEY", "")
-SMS_SVC_YT = os.environ.get("SMS_SVC_YT", "yt")
-
-# Checkout.uz
-CHECKOUT_SECRET_KEY = os.environ.get("CHECKOUT_SECRET_KEY", "").strip()
-CHECKOUT_API_URL = os.environ.get(
-    "CHECKOUT_API_URL", "https://api.checkout.uz/v1/payments"
+# Seen.uz / SeenSMS Virtual nomer API (handler_api.php ishlatilmaydi)
+SEEN_SMS_API_URL = os.environ.get(
+    "SEEN_SMS_API_URL", "https://seensms.uz/api/v1"
 ).strip()
-CHECKOUT_PAYMENT_LINK = os.environ.get(
-    "CHECKOUT_PAYMENT_LINK", "https://checkout.uz"
-).strip()
-CHECKOUT_WEBHOOK_SECRET = os.environ.get(
-    "CHECKOUT_WEBHOOK_SECRET", CHECKOUT_SECRET_KEY
-).strip()
-CHECKOUT_WEBHOOK_PATH = os.environ.get("CHECKOUT_WEBHOOK_PATH", "/webhook/checkout")
+SEEN_SMS_API_KEY = os.environ.get("SEEN_SMS_API_KEY", "").strip()
+SMS_MARKUP_PCT = float(os.environ.get("SMS_MARKUP_PCT", "20"))
+SMS_SVC_YT = os.environ.get("SMS_SVC_YT", "yt").strip()
 
 MAIN_MENU_BUTTONS = {
     "🔥 Nakrutka (SMM)",
@@ -69,22 +56,67 @@ MAIN_MENU_BUTTONS = {
     "⚙️ Sozlamalar / Yordam",
 }
 
-MIN_TOPUP_UZS = 1000
-MAX_TOPUP_UZS = 50_000_000
+SMS_COUNTRIES = [
+    ("🇺🇿 O‘zbekiston", "175"),
+    ("🇷🇺 Rossiya", "0"),
+    ("🇮🇩 Indoneziya", "6"),
+    ("🇺🇸 AQSH", "187"),
+]
 
-# Vaqtinchalik xotira
-balances: dict[int, int] = {}
+DB_PATH = os.environ.get("DB_PATH", "bot_data.db")
+
+
+def init_db() -> sqlite3.Connection:
+    conn = sqlite3.connect(DB_PATH, check_same_thread=False)
+    conn.execute(
+        "CREATE TABLE IF NOT EXISTS balances (user_id INTEGER PRIMARY KEY, balance INTEGER NOT NULL DEFAULT 0)"
+    )
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS sms_orders (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id INTEGER NOT NULL,
+            service TEXT NOT NULL,
+            country TEXT NOT NULL,
+            activation_id TEXT NOT NULL,
+            phone TEXT NOT NULL,
+            base_cost INTEGER NOT NULL DEFAULT 0,
+            charged_cost INTEGER NOT NULL DEFAULT 0,
+            status TEXT NOT NULL DEFAULT 'WAIT',
+            code TEXT DEFAULT '',
+            created_at INTEGER NOT NULL
+        )
+        """
+    )
+    conn.commit()
+    return conn
+
+
+db = init_db()
 orders: dict[int, list[str]] = {}
 services_cache: list[dict] = []
 
 
 def get_balance(user_id: int) -> int:
-    return balances.get(user_id, 0)
+    row = db.execute(
+        "SELECT balance FROM balances WHERE user_id = ?", (user_id,)
+    ).fetchone()
+    return int(row[0]) if row else 0
+
+
+def set_balance(user_id: int, amount: int) -> None:
+    db.execute(
+        """
+        INSERT INTO balances (user_id, balance) VALUES (?, ?)
+        ON CONFLICT(user_id) DO UPDATE SET balance = excluded.balance
+        """,
+        (user_id, max(0, amount)),
+    )
+    db.commit()
 
 
 def clear_user_steps(context: ContextTypes.DEFAULT_TYPE) -> None:
     context.user_data.pop("smm_step", None)
-    context.user_data.pop("topup_step", None)
 
 
 def main_menu() -> ReplyKeyboardMarkup:
@@ -118,29 +150,25 @@ def sms_services_kb() -> InlineKeyboardMarkup:
     ])
 
 
-def topup_amounts_kb() -> InlineKeyboardMarkup:
-    return InlineKeyboardMarkup([
-        [
-            InlineKeyboardButton("10 000 so‘m", callback_data="topup:10000"),
-            InlineKeyboardButton("30 000 so‘m", callback_data="topup:30000"),
-        ],
-        [
-            InlineKeyboardButton("50 000 so‘m", callback_data="topup:50000"),
-            InlineKeyboardButton("100 000 so‘m", callback_data="topup:100000"),
-        ],
-        [InlineKeyboardButton("✍️ Boshqa summa", callback_data="topup:custom")],
-        [InlineKeyboardButton("⬅️ Yopish", callback_data="close_menu")],
-    ])
+def sms_countries_kb(srv: str) -> InlineKeyboardMarkup:
+    rows = [
+        [InlineKeyboardButton(label, callback_data=f"sms_buy:{srv}:{code}")]
+        for label, code in SMS_COUNTRIES
+    ]
+    rows.append([InlineKeyboardButton("⬅️ Orqaga", callback_data="sms_back")])
+    return InlineKeyboardMarkup(rows)
 
 
-def balance_kb(user_id: int) -> InlineKeyboardMarkup:
+def sms_active_kb(activation_id: str) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup([
         [
             InlineKeyboardButton(
-                "💳 Checkout.uz (To‘lov qilish)", callback_data="pay:checkout_menu"
-            )
+                "🔄 SMS kodni tekshirish", callback_data=f"sms_chk:{activation_id}"
+            ),
+            InlineKeyboardButton(
+                "❌ Bekor qilish", callback_data=f"sms_cancel:{activation_id}"
+            ),
         ],
-        [InlineKeyboardButton("⭐️ Telegram Stars", callback_data="pay:stars")],
         [InlineKeyboardButton("⬅️ Yopish", callback_data="close_menu")],
     ])
 
@@ -151,64 +179,65 @@ def guide_kb() -> InlineKeyboardMarkup:
             InlineKeyboardButton("🔥 SMM qo‘llanma", callback_data="guide:smm"),
             InlineKeyboardButton("📱 Nomer qo‘llanma", callback_data="guide:sms"),
         ],
-        [InlineKeyboardButton("💳 Checkout.uz to‘lov", callback_data="guide:pay")],
         [InlineKeyboardButton("⬅️ Yopish", callback_data="close_menu")],
     ])
 
 
-def extract_payment_url(data: dict) -> str | None:
-    if not isinstance(data, dict):
-        return None
-    for key in ("payment_url", "checkout_url", "url", "pay_url"):
-        val = data.get(key)
-        if isinstance(val, str) and val.startswith(("http://", "https://")):
-            return val
-    nested = data.get("data")
-    if isinstance(nested, dict):
-        return extract_payment_url(nested)
-    return None
+def apply_sms_markup(base_cost: float) -> int:
+    return max(1, int(round(base_cost * (1.0 + SMS_MARKUP_PCT / 100.0))))
 
 
-def fallback_checkout_url(user_id: int, amount_uzs: int) -> str:
-    base = CHECKOUT_PAYMENT_LINK.rstrip("/") or "https://checkout.uz"
-    sep = "&" if "?" in base else "?"
-    return f"{base}{sep}ref={user_id}&amount={amount_uzs}"
+async def seen_sms_post(payload: dict) -> dict:
+    if not SEEN_SMS_API_KEY or not SEEN_SMS_API_URL:
+        return {"error": "SEEN_SMS_API_KEY yoki SEEN_SMS_API_URL sozlanmagan"}
+    data = {"key": SEEN_SMS_API_KEY, **payload}
+    try:
+        async with aiohttp.ClientSession() as session:
+            async with session.post(SEEN_SMS_API_URL, data=data, timeout=25) as resp:
+                text = await resp.text()
+                logger.info("SeenSMS status=%s body=%s", resp.status, text[:400])
+                parsed = await resp.json(content_type=None)
+                return parsed if isinstance(parsed, dict) else {"raw": text}
+    except Exception as exc:
+        logger.exception("SeenSMS API xatosi")
+        return {"error": str(exc)}
 
 
-async def create_checkout_payment(user_id: int, amount_uzs: int) -> tuple[str, bool]:
-    if CHECKOUT_API_URL and CHECKOUT_SECRET_KEY:
-        headers = {
-            "Authorization": f"Bearer {CHECKOUT_SECRET_KEY}",
-            "X-Api-Key": CHECKOUT_SECRET_KEY,
-            "Content-Type": "application/json",
-        }
-        payload = {
-            "amount": amount_uzs,
-            "currency": "UZS",
-            "metadata": {"user_id": user_id, "amount_uzs": amount_uzs},
-        }
-        try:
-            async with aiohttp.ClientSession() as session:
-                async with session.post(
-                    CHECKOUT_API_URL, json=payload, headers=headers, timeout=20
-                ) as resp:
-                    data = await resp.json(content_type=None)
-                    url = extract_payment_url(data)
-                    if url:
-                        return url, True
-                    logger.warning("Checkout API URL qaytarmadi: %s", data)
-        except Exception:
-            logger.exception("Checkout API xatosi")
-    return fallback_checkout_url(user_id, amount_uzs), False
+def resolve_sms_service(service_code: str) -> str:
+    return SMS_SVC_YT if service_code == "yt" else service_code
 
 
-def verify_checkout_signature(raw_body: bytes, signature: str) -> bool:
-    if not CHECKOUT_WEBHOOK_SECRET or not signature:
-        return True
-    expected = hmac.new(
-        CHECKOUT_WEBHOOK_SECRET.encode(), raw_body, hashlib.sha256
-    ).hexdigest()
-    return hmac.compare_digest(expected, signature.strip())
+async def seen_get_number(
+    service_code: str, country: str
+) -> tuple[str | None, str | None, float, str]:
+    api_service = resolve_sms_service(service_code)
+    res = await seen_sms_post({
+        "action": "numbers_get",
+        "service": api_service,
+        "country": country,
+    })
+    if "error" in res:
+        return None, None, 0.0, str(res["error"])
+
+    act_id = res.get("id") or res.get("activation_id") or res.get("order_id")
+    phone = res.get("number") or res.get("phone")
+    raw_cost = res.get("cost") or res.get("price") or 0
+    try:
+        base_cost = float(raw_cost)
+    except Exception:
+        base_cost = 0.0
+
+    if act_id and phone:
+        return str(act_id), str(phone), base_cost, "OK"
+    return None, None, base_cost, str(res)
+
+
+async def seen_get_status(activation_id: str) -> dict:
+    return await seen_sms_post({"action": "status", "order": activation_id})
+
+
+async def seen_cancel_number(activation_id: str) -> dict:
+    return await seen_sms_post({"action": "cancel", "order": activation_id})
 
 
 async def smm_get_services() -> list[dict]:
@@ -278,45 +307,6 @@ async def smm_create_order(service_id: str, link: str, quantity: int) -> dict:
         return {"error": str(exc)}
 
 
-async def sms_get_number(service_code: str, country: str = "0") -> str:
-    if not SMS_API_KEY:
-        return "ERROR:NO_API_KEY"
-    api_service = SMS_SVC_YT if service_code == "yt" else service_code
-    params = {
-        "api_key": SMS_API_KEY,
-        "action": "getNumber",
-        "service": api_service,
-        "country": country,
-    }
-    try:
-        async with aiohttp.ClientSession() as session:
-            async with session.get(SMS_API_URL, params=params, timeout=20) as resp:
-                return (await resp.text()).strip()
-    except Exception as exc:
-        logger.exception("SMS API xatosi")
-        return f"ERROR:{exc}"
-
-
-async def send_topup_link_message(
-    target_msg, user_id: int, amount: int
-) -> None:
-    pay_url, is_api = await create_checkout_payment(user_id, amount)
-    kb = InlineKeyboardMarkup([
-        [InlineKeyboardButton(f"💳 {amount:,} so‘m to‘lash", url=pay_url)],
-        [InlineKeyboardButton("⬅️ Yopish", callback_data="close_menu")],
-    ])
-    note = (
-        "API orqali havola yaratildi."
-        if is_api
-        else f"To‘lovdan so‘ng chekni {ADMIN_USERNAME} ga yuboring."
-    )
-    await target_msg.reply_text(
-        f"💳 <b>{amount:,} so‘m</b> uchun Checkout.uz havolasi tayyor.\n{note}",
-        parse_mode="HTML",
-        reply_markup=kb,
-    )
-
-
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     clear_user_steps(context)
     user = update.effective_user
@@ -337,11 +327,9 @@ async def admin_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     await update.message.reply_text(
         "👨‍💻 <b>Admin panel (@kenzosmmbot)</b>\n"
         f"• Admin: <b>{ADMIN_USERNAME}</b>\n"
-        f"• Foydalanuvchilar: <b>{len(balances)}</b>\n"
-        f"• SMM API: <b>{'OK' if SMM_API_KEY else 'YO‘Q'}</b> (kesh: {len(services_cache)} xizmat)\n"
-        f"• Ustama: <b>+{int(SMM_MARKUP_PCT)}%</b> (TopSMM narxidan)\n"
-        f"• SMS API: <b>{'OK' if SMS_API_KEY else 'YO‘Q'}</b>\n"
-        f"• Checkout.uz: <b>{'API OK' if (CHECKOUT_SECRET_KEY and CHECKOUT_API_URL) else 'LINK/FALLBACK'}</b>",
+        f"• SMM API: <b>{'OK' if SMM_API_KEY else 'YO‘Q'}</b> (+{int(SMM_MARKUP_PCT)}%)\n"
+        f"• Seen.uz SMS API: <b>{'OK' if SEEN_SMS_API_KEY else 'YO‘Q'}</b> (+{SMS_MARKUP_PCT:g}%)\n"
+        f"• YT kodi: <code>{SMS_SVC_YT}</code>",
         parse_mode="HTML",
     )
 
@@ -356,7 +344,8 @@ async def addbal_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None
         return
     uid = int(context.args[0])
     amt = int(context.args[1])
-    balances[uid] = get_balance(uid) + amt
+    new_bal = get_balance(uid) + amt
+    set_balance(uid, new_bal)
     await update.message.reply_text(f"✅ {uid} balansiga +{amt:,} so‘m qo‘shildi.")
 
 
@@ -366,25 +355,6 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
 
     if msg in MAIN_MENU_BUTTONS:
         clear_user_steps(context)
-
-    if context.user_data.get("topup_step") == "custom_amount":
-        cleaned = msg.replace(" ", "").replace(",", "")
-        if not cleaned.isdigit():
-            await update.message.reply_text(
-                "⚠️ Summani faqat raqam bilan kiriting (masalan: <code>25000</code>).",
-                parse_mode="HTML",
-            )
-            return
-        amount = int(cleaned)
-        if amount < MIN_TOPUP_UZS or amount > MAX_TOPUP_UZS:
-            await update.message.reply_text(
-                f"⚠️ Summa <b>{MIN_TOPUP_UZS:,}</b> dan <b>{MAX_TOPUP_UZS:,}</b> so‘mgacha bo‘lsin.",
-                parse_mode="HTML",
-            )
-            return
-        context.user_data.pop("topup_step", None)
-        await send_topup_link_message(update.message, user.id, amount)
-        return
 
     if context.user_data.get("smm_step") == "link":
         if not (
@@ -437,9 +407,9 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
         if bal < cost:
             await update.message.reply_text(
                 "❌ Balans yetarli emas!\n"
-                f"💵 Kerak: <b>{cost:,} so‘m</b> | 💰 Sizda: <b>{bal:,} so‘m</b>",
+                f"💵 Kerak: <b>{cost:,} so‘m</b> | 💰 Sizda: <b>{bal:,} so‘m</b>\n"
+                f"Yordam: {ADMIN_USERNAME}",
                 parse_mode="HTML",
-                reply_markup=balance_kb(user.id),
             )
             return
 
@@ -450,7 +420,8 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
             )
             return
 
-        balances[user.id] = bal - cost
+        new_bal = bal - cost
+        set_balance(user.id, new_bal)
         order_id = res.get("order", "N/A")
         orders.setdefault(user.id, []).append(
             f"#{order_id} | {svc_name[:28]} | {qty} | -{cost:,}"
@@ -459,7 +430,7 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
             "✅ <b>Buyurtma yuborildi!</b>\n"
             f"🆔 ID: <code>{order_id}</code>\n"
             f"💵 Yechildi: <b>{cost:,} so‘m</b>\n"
-            f"💰 Qolgan balans: <b>{get_balance(user.id):,} so‘m</b>",
+            f"💰 Qolgan balans: <b>{new_bal:,} so‘m</b>",
             parse_mode="HTML",
         )
         return
@@ -472,24 +443,33 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
         )
     elif msg == "📱 Virtual nomer":
         await update.message.reply_text(
-            "📱 <b>Virtual nomer</b>\nQaysi servis uchun nomer kerak?",
+            "📱 <b>Virtual nomer (Seen.uz)</b>\nServisni tanlang (Telegram, WhatsApp, YouTube):",
             parse_mode="HTML",
             reply_markup=sms_services_kb(),
         )
     elif msg == "💰 Balans":
         bal = get_balance(user.id)
         await update.message.reply_text(
-            f"💰 Joriy balans: <b>{bal:,} so‘m</b>",
+            f"💰 Joriy balans: <b>{bal:,} so‘m</b>\n"
+            f"Balansni to‘ldirish uchun {ADMIN_USERNAME} ga murojaat qiling.",
             parse_mode="HTML",
-            reply_markup=balance_kb(user.id),
         )
     elif msg == "📦 Buyurtmalarim":
+        sms_rows = db.execute(
+            "SELECT service, phone, charged_cost, status, code FROM sms_orders WHERE user_id = ? ORDER BY id DESC LIMIT 5",
+            (user.id,),
+        ).fetchall()
         user_orders = orders.get(user.id, [])
+        lines = []
+        for s, p, cost, st, c in sms_rows:
+            code_part = f" | kod: <code>{c}</code>" if c else ""
+            lines.append(f"• 📱 {s.upper()} <code>{p}</code> ({cost:,} so‘m, {st}){code_part}")
+        for x in user_orders[-5:]:
+            lines.append(f"• {x}")
         text = (
             "📦 Hozircha bo‘sh."
-            if not user_orders
-            else "📦 <b>Buyurtmalar:</b>\n"
-            + "\n".join(f"• {x}" for x in user_orders[-10:])
+            if not lines
+            else "📦 <b>Buyurtmalar:</b>\n" + "\n".join(lines)
         )
         await update.message.reply_text(text, parse_mode="HTML")
     elif msg == "📘 Qo‘llanma":
@@ -506,10 +486,117 @@ async def handle_callbacks(update: Update, context: ContextTypes.DEFAULT_TYPE) -
     query = update.callback_query
     await query.answer()
     data = query.data
+    user_id = query.from_user.id
 
     if data == "close_menu":
         clear_user_steps(context)
         await query.message.delete()
+    elif data == "sms_back":
+        await query.edit_message_text(
+            "📱 <b>Virtual nomer (Seen.uz)</b>\nServisni tanlang (Telegram, WhatsApp, YouTube):",
+            parse_mode="HTML",
+            reply_markup=sms_services_kb(),
+        )
+    elif data.startswith("sms_srv:"):
+        srv = data.split(":", 1)[1]
+        await query.edit_message_text(
+            f"📱 <b>{srv.upper()}</b> uchun davlatni tanlang (+{SMS_MARKUP_PCT:g}% ustama):",
+            parse_mode="HTML",
+            reply_markup=sms_countries_kb(srv),
+        )
+    elif data.startswith("sms_buy:"):
+        _, srv, country = data.split(":", 2)
+        act_id, phone, base_cost, info = await seen_get_number(srv, country)
+        if not act_id or not phone:
+            await query.edit_message_text(
+                f"⚠️ Nomer olinmadi (<b>{srv.upper()}</b>).\nSabab: <code>{info}</code>",
+                parse_mode="HTML",
+                reply_markup=sms_countries_kb(srv),
+            )
+            return
+
+        charged = apply_sms_markup(base_cost) if base_cost > 0 else 0
+        bal = get_balance(user_id)
+        if charged > 0 and bal < charged:
+            await seen_cancel_number(act_id)
+            await query.edit_message_text(
+                "❌ Balans yetarli emas, nomer avtomatik bekor qilindi.\n"
+                f"💵 Kerak: <b>{charged:,} so‘m</b> | 💰 Sizda: <b>{bal:,} so‘m</b>",
+                parse_mode="HTML",
+            )
+            return
+
+        if charged > 0:
+            set_balance(user_id, bal - charged)
+
+        db.execute(
+            """
+            INSERT INTO sms_orders (
+                user_id, service, country, activation_id, phone, base_cost, charged_cost, status, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, 'WAIT', ?)
+            """,
+            (
+                user_id,
+                srv,
+                country,
+                act_id,
+                phone,
+                int(round(base_cost)),
+                charged,
+                int(time.time()),
+            ),
+        )
+        db.commit()
+        await query.edit_message_text(
+            "✅ <b>Virtual nomer olindi (Seen.uz)!</b>\n"
+            f"• Servis: <b>{srv.upper()}</b>\n"
+            f"• Nomer: <code>{phone}</code>\n"
+            f"• Narx (+{SMS_MARKUP_PCT:g}%): <b>{charged:,} so‘m</b>\n"
+            f"• ID: <code>{act_id}</code>",
+            parse_mode="HTML",
+            reply_markup=sms_active_kb(act_id),
+        )
+    elif data.startswith("sms_chk:"):
+        act_id = data.split(":", 1)[1]
+        res = await seen_get_status(act_id)
+        code = str(res.get("code") or res.get("sms") or "").strip()
+        status_txt = str(res.get("status") or "").lower()
+        if code:
+            db.execute(
+                "UPDATE sms_orders SET status = 'RECEIVED', code = ? WHERE activation_id = ? AND user_id = ?",
+                (code, act_id, user_id),
+            )
+            db.commit()
+            await query.edit_message_text(
+                f"📩 <b>SMS kod keldi!</b>\n• ID: <code>{act_id}</code>\n• Kod: <code>{code}</code>",
+                parse_mode="HTML",
+            )
+        else:
+            await query.edit_message_text(
+                f"⏳ Kod hali kelmadi (holat: <code>{status_txt or 'wait'}</code>).",
+                parse_mode="HTML",
+                reply_markup=sms_active_kb(act_id),
+            )
+    elif data.startswith("sms_cancel:"):
+        act_id = data.split(":", 1)[1]
+        res = await seen_cancel_number(act_id)
+        row = db.execute(
+            "SELECT charged_cost, status FROM sms_orders WHERE activation_id = ? AND user_id = ?",
+            (act_id, user_id),
+        ).fetchone()
+        if row and row[1] == "WAIT":
+            refund = int(row[0] or 0)
+            if refund > 0:
+                set_balance(user_id, get_balance(user_id) + refund)
+            db.execute(
+                "UPDATE sms_orders SET status = 'CANCELLED' WHERE activation_id = ? AND user_id = ?",
+                (act_id, user_id),
+            )
+            db.commit()
+        await query.edit_message_text(
+            f"❌ Nomer bekor qilindi (<code>{act_id}</code>).\nJavob: <code>{res}</code>",
+            parse_mode="HTML",
+        )
     elif data.startswith("smm_plat:"):
         plat = data.split(":", 1)[1]
         all_svc = await smm_get_services()
@@ -558,95 +645,18 @@ async def handle_callbacks(update: Update, context: ContextTypes.DEFAULT_TYPE) -
             "Havola (<code>https://...</code>) yoki <code>@username</code> yuboring:",
             parse_mode="HTML",
         )
-    elif data.startswith("sms_srv:"):
-        srv = data.split(":", 1)[1]
-        raw = await sms_get_number(srv)
-        orders.setdefault(query.from_user.id, []).append(f"SMS ({srv}): {raw}")
-        await query.edit_message_text(
-            f"📱 Servis: <b>{srv.upper()}</b>\nJavob: <code>{raw}</code>",
-            parse_mode="HTML",
-        )
-    elif data == "pay:checkout_menu":
-        await query.edit_message_text(
-            "💳 <b>Checkout.uz</b> — balansni to‘ldirish summasini tanlang yoki o‘zingiz kiriting:",
-            parse_mode="HTML",
-            reply_markup=topup_amounts_kb(),
-        )
-    elif data == "topup:custom":
-        context.user_data.pop("smm_step", None)
-        context.user_data["topup_step"] = "custom_amount"
-        await query.edit_message_text(
-            f"✍️ To‘ldirmoqchi bo‘lgan summani kiriting (masalan: <code>25000</code>)\n"
-            f"Chegara: <b>{MIN_TOPUP_UZS:,}</b> – <b>{MAX_TOPUP_UZS:,} so‘m</b>",
-            parse_mode="HTML",
-        )
-    elif data.startswith("topup:"):
-        amount = int(data.split(":", 1)[1])
-        pay_url, is_api = await create_checkout_payment(query.from_user.id, amount)
-        kb = InlineKeyboardMarkup([
-            [InlineKeyboardButton(f"💳 {amount:,} so‘m to‘lash", url=pay_url)],
-            [InlineKeyboardButton("⬅️ Yopish", callback_data="close_menu")],
-        ])
-        note = (
-            "API orqali havola yaratildi."
-            if is_api
-            else f"To‘lovdan so‘ng chekni {ADMIN_USERNAME} ga yuboring."
-        )
-        await query.edit_message_text(
-            f"💳 <b>{amount:,} so‘m</b> uchun Checkout.uz havolasi tayyor.\n{note}",
-            parse_mode="HTML",
-            reply_markup=kb,
-        )
-    elif data == "pay:stars":
-        await query.edit_message_text(
-            f"⭐️ Telegram Stars hozircha test rejimida. Yordam: {ADMIN_USERNAME}"
-        )
     elif data == "guide:smm":
         await query.edit_message_text(
             "📘 Platformani tanlang → Oddiy (👤) yoki Premium (⭐️) xizmatni oling → havola va miqdor yuboring."
         )
     elif data == "guide:sms":
         await query.edit_message_text(
-            "📘 Servisni tanlang (Telegram, WhatsApp, YouTube) → nomer oling → SMS kodni kuting."
-        )
-    elif data == "guide:pay":
-        await query.edit_message_text(
-            f"📘 Balans → Checkout.uz → summani tanlang yoki boshqa summa kiriting. Yordam: {ADMIN_USERNAME}"
+            "📘 Servisni tanlang (Telegram, WhatsApp, YouTube) → davlatni bosing → nomer oling → SMS kodni tekshiring."
         )
 
 
 async def health_handler(request: web.Request) -> web.Response:
     return web.Response(text="OK")
-
-
-def make_checkout_webhook(tg_app: Application):
-    async def checkout_webhook(request: web.Request) -> web.Response:
-        raw_body = await request.read()
-        sig = (
-            request.headers.get("X-Signature")
-            or request.headers.get("X-Checkout-Signature")
-            or ""
-        )
-        if not verify_checkout_signature(raw_body, sig):
-            return web.Response(status=401, text="Invalid signature")
-        try:
-            payload = json.loads(raw_body.decode("utf-8"))
-        except Exception:
-            return web.Response(status=400, text="Invalid JSON")
-        event_type = payload.get("type", "")
-        meta = payload.get("data", {}).get("metadata", {})
-        user_id = int(meta.get("user_id", 0) or 0)
-        amount = int(meta.get("amount_uzs", 0) or 0)
-        if event_type in ("payment_approved", "payment_captured") and user_id and amount > 0:
-            balances[user_id] = get_balance(user_id) + amount
-            await tg_app.bot.send_message(
-                chat_id=user_id,
-                text=f"✅ Checkout.uz to‘lovi tasdiqlandi: <b>+{amount:,} so‘m</b>",
-                parse_mode="HTML",
-            )
-        return web.Response(status=200, text="OK")
-
-    return checkout_webhook
 
 
 async def run_all() -> None:
@@ -660,7 +670,6 @@ async def run_all() -> None:
     web_app = web.Application()
     web_app.router.add_get("/", health_handler)
     web_app.router.add_get("/health", health_handler)
-    web_app.router.add_post(CHECKOUT_WEBHOOK_PATH, make_checkout_webhook(tg_app))
 
     runner = web.AppRunner(web_app)
     await runner.setup()
