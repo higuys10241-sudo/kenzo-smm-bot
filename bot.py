@@ -94,7 +94,13 @@ SMS_COUNTRIES = [
     ("🇩🇪 Germaniya", "de"),
 ]
 
-# Davlatlar bo'yicha belgilangan narxlar (so'm)
+# Servis bo'yicha belgilangan narxlar (so'm)
+SMS_SERVICE_PRICES = {
+    "yt": 500,
+    "wa": 12000,
+}
+
+# Davlatlar bo'yicha belgilangan narxlar (so'm, masalan Telegram uchun)
 SMS_FIXED_PRICES = {
     "uz": 7000,
     "ru": 7000,
@@ -257,6 +263,15 @@ def set_balance(user_id: int, amount: int) -> None:
         )
 
 
+def get_sms_price(srv: str, country: str, base_price: float = 0.0) -> int:
+    srv_l = (srv or "").lower()
+    if srv_l in SMS_SERVICE_PRICES:
+        return SMS_SERVICE_PRICES[srv_l]
+    if country in SMS_FIXED_PRICES:
+        return SMS_FIXED_PRICES[country]
+    return apply_sms_markup(base_price)
+
+
 def clear_user_steps(context: ContextTypes.DEFAULT_TYPE) -> None:
     for k in (
         "smm_step",
@@ -337,9 +352,9 @@ def sms_services_kb() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup([
         [
             InlineKeyboardButton("Telegram", callback_data="sms_srv:tg"),
-            InlineKeyboardButton("WhatsApp", callback_data="sms_srv:wa"),
+            InlineKeyboardButton("WhatsApp — 12,000 so‘m", callback_data="sms_srv:wa"),
         ],
-        [InlineKeyboardButton("YouTube", callback_data="sms_srv:yt")],
+        [InlineKeyboardButton("YouTube — 500 so‘m", callback_data="sms_srv:yt")],
         [InlineKeyboardButton("⬅️ Yopish", callback_data="close_menu")],
     ])
 
@@ -348,7 +363,7 @@ def sms_countries_kb(srv: str) -> InlineKeyboardMarkup:
     rows = [
         [
             InlineKeyboardButton(
-                f"{label} — {SMS_FIXED_PRICES.get(code, 0):,} so‘m",
+                f"{label} — {get_sms_price(srv, code):,} so‘m",
                 callback_data=f"sms_buy:{srv}:{code}",
             )
         ]
@@ -651,7 +666,7 @@ async def vak_get_number(srv: str, country: str) -> tuple[str | None, str | None
         base_price = float(raw_price) if raw_price is not None else 0.0
     except Exception:
         base_price = 0.0
-    charged = SMS_FIXED_PRICES.get(country, apply_sms_markup(base_price))
+    charged = get_sms_price(srv, country, base_price)
     if act_id and phone:
         return str(act_id), str(phone), charged, "OK"
     return None, None, charged, str(res)
