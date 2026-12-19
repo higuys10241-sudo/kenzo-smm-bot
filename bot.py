@@ -346,23 +346,23 @@ async def checkout_create_invoice(
                         )
 
                         inv_id = str(
-                            data_obj.get("id")
-                            or data_obj.get("uuid")
-                            or payment.get("_uuid")
-                            or payment.get("uuid")
-                            or payment.get("_id")
+                            payment.get("_id")
+                            or data_obj.get("id")
                             or payment.get("id")
+                            or payment.get("_uuid")
+                            or data_obj.get("uuid")
+                            or payment.get("uuid")
                             or data.get("invoice_id")
                             or data.get("payment_id")
                             or data.get("id")
                             or order_id
                         )
                         pay_url = (
-                            data_obj.get("url")
+                            payment.get("_url")
+                            or data_obj.get("url")
                             or data_obj.get("pay_url")
                             or data_obj.get("payment_url")
                             or data_obj.get("checkout_url")
-                            or payment.get("_url")
                             or payment.get("url")
                             or payment.get("pay_url")
                             or payment.get("payment_url")
@@ -373,8 +373,8 @@ async def checkout_create_invoice(
                         )
 
                         raw_via = (
-                            data_obj.get("pay_via")
-                            or payment.get("_pay_via")
+                            payment.get("_pay_via")
+                            or data_obj.get("pay_via")
                             or payment.get("pay_via")
                             or {}
                         )
@@ -407,7 +407,11 @@ async def checkout_check_status(invoice_id: str) -> tuple[bool, int, str]:
         "Authorization": f"Bearer {CHECKOUT_API_KEY}",
         "Content-Type": "application/json",
     }
-    payload = {"id": invoice_id, "uuid": invoice_id, "invoice_id": invoice_id}
+    clean_id = str(invoice_id).strip()
+    if clean_id.isdigit():
+        payload = {"id": int(clean_id)}
+    else:
+        payload = {"uuid": clean_id, "invoice_id": clean_id}
     try:
         async with aiohttp.ClientSession() as session:
             async with session.post(
@@ -1075,7 +1079,9 @@ async def checkout_webhook(request: web.Request) -> web.Response:
     payment = payload.get("payment") if isinstance(payload.get("payment"), dict) else {}
 
     candidates = [
+        payment.get("_id"),
         data_obj.get("id"),
+        payment.get("id"),
         data_obj.get("uuid"),
         data_obj.get("invoice_id"),
         payload.get("invoice_id"),
@@ -1085,8 +1091,6 @@ async def checkout_webhook(request: web.Request) -> web.Response:
         payload.get("payment_id"),
         payment.get("_uuid"),
         payment.get("uuid"),
-        payment.get("_id"),
-        payment.get("id"),
     ]
     inv_ids = [str(c).strip() for c in candidates if c is not None and str(c).strip()]
 
