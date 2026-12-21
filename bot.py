@@ -38,6 +38,26 @@ PORT = int(os.environ.get("PORT", "10000"))
 
 ADMIN_FLOOR_BALANCE = 1_000_000
 
+# Majburiy obuna guruhi
+REQUIRED_CHAT = os.environ.get("REQUIRED_CHAT", "@youtubekanalsavdo2").strip()
+if REQUIRED_CHAT and not REQUIRED_CHAT.startswith("@") and not REQUIRED_CHAT.startswith("-100"):
+    REQUIRED_CHAT = f"@{REQUIRED_CHAT}"
+REQUIRED_CHAT_URL = f"https://t.me/{REQUIRED_CHAT.lstrip('@')}"
+
+# Skrinshtotdan saqlab qolingan foydalanuvchilar
+SEED_USERS = [
+    (8826469440, "@kenzo_youtuber", "kenzo_youtuber", 1_007_000),
+    (7655757061, "", "$$$$", 0),
+    (5003744070, "@Sarke_youtube", "Sarke_youtube", 0),
+    (7235379807, "@Caidmuhammad", "Caidmuhammad", 0),
+    (8825309233, "@kralbayev", "kralbayev", 0),
+    (8702034389, "@Imbossiblekid", "Imbossiblekid", 0),
+    (8724863381, "@p1rnazarovv", "p1rnazarovv", 0),
+    (8324338302, "@cyphiq", "cyphiq", 0),
+    (851617182, "@Murodjon_Toshpulatov", "Murodjon_Toshpulatov", 0),
+    (6711610560, "@KASSA_UZB", "KASSA_UZB", 0),
+]
+
 
 def clean_url(raw: str, default: str) -> str:
     val = (raw or "").strip()
@@ -59,6 +79,13 @@ VAKSMS_API_KEY = os.environ.get("VAKSMS_API_KEY", "").strip()
 SMS_MARKUP_PCT = float(os.environ.get("SMS_MARKUP_PCT", "40"))
 VAKSMS_TG_PRICE = int(os.environ.get("VAKSMS_TG_PRICE", "25000"))
 
+# HeroSMS API (Google uchun)
+HEROSMS_API_URL = clean_url(
+    os.environ.get("HEROSMS_API_URL", ""),
+    "https://hero-sms.com/stubs/handler_api.php",
+)
+HEROSMS_API_KEY = os.environ.get("HEROSMS_API_KEY", "").strip()
+
 # To'lov: Checkout.uz API v1
 CHECKOUT_API_URL = clean_url(os.environ.get("CHECKOUT_API_URL", ""), "")
 CHECKOUT_STATUS_URL = clean_url(
@@ -77,6 +104,7 @@ MAIN_MENU_BUTTONS = {
     "🔥 Nakrutka (SMM)",
     "📱 Virtual nomer",
     "💰 Balans",
+    "💳 Balansni to‘ldirish",
     "📦 Buyurtmalarim",
     "📘 Qo‘llanma",
     "⚙️ Sozlamalar / Yordam",
@@ -92,20 +120,29 @@ SMS_COUNTRIES = [
     ("🇺🇸 AQSH", "us"),
     ("🇵🇭 Filippin", "ph"),
     ("🇩🇪 Germaniya", "de"),
+    ("🇰🇿 Qozog‘iston", "kz"),
+    ("🇮🇳 Hindiston", "in"),
+    ("🇹🇷 Turkiya", "tr"),
 ]
 
+# Servis bo'yicha belgilangan narxlar (so'm)
 SMS_SERVICE_PRICES = {
-    "go": 500,
+    "go": 600,
     "wa": 12000,
+    "tg": 7500,
 }
 
+# Davlatlar bo'yicha zaxira narx (so'm)
 SMS_FIXED_PRICES = {
-    "uz": 7000,
-    "ru": 7000,
-    "id": 7000,
-    "us": 7000,
-    "ph": 7000,
-    "de": 7000,
+    "uz": 7500,
+    "ru": 7500,
+    "id": 7500,
+    "us": 7500,
+    "ph": 7500,
+    "de": 7500,
+    "kz": 7500,
+    "in": 7500,
+    "tr": 7500,
 }
 
 SMS_SERVICE_MAP = {
@@ -114,7 +151,6 @@ SMS_SERVICE_MAP = {
     "go": "go",
 }
 
-# Asosiy SMM xizmatlari (API'dagi ID bilan moslashtirish uchun env orqali ham berish mumkin)
 DEFAULT_SMM_PRESETS: dict[str, list[dict]] = {
     "telegram": [
         {
@@ -229,6 +265,18 @@ def init_db() -> sqlite3.Connection:
     conn.execute(
         "INSERT OR IGNORE INTO settings (key, value) VALUES ('theme_emoji', '✨')"
     )
+
+    now = int(time.time())
+    for uid, uname, fname, bal in SEED_USERS:
+        conn.execute(
+            "INSERT OR IGNORE INTO users (user_id, username, first_name, last_seen) VALUES (?, ?, ?, ?)",
+            (uid, uname, fname, now),
+        )
+        conn.execute(
+            "INSERT OR IGNORE INTO balances (user_id, balance) VALUES (?, ?)",
+            (uid, bal),
+        )
+
     conn.commit()
     return conn
 
@@ -240,6 +288,44 @@ services_cache: list[dict] = []
 
 def is_admin(user_id: int) -> bool:
     return bool(ADMIN_ID and user_id == ADMIN_ID)
+
+
+def sub_required_kb() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup([
+        [InlineKeyboardButton("📢 Guruhga obuna bo‘lish", url=REQUIRED_CHAT_URL)],
+        [InlineKeyboardButton("✅ Tekshirish", callback_data="check_sub")],
+    ])
+
+
+async def is_subscribed(bot, user_id: int) -> bool:
+    if is_admin(user_id) or not REQUIRED_CHAT:
+        return True
+    try:
+        member = await bot.get_chat_member(REQUIRED_CHAT, user_id)
+        return member.status in ("member", "administrator", "creator")
+    except Exception as exc:
+        logger.warning("Obuna tekshirish xatosi (%s): %s", REQUIRED_CHAT, exc)
+        return False
+
+
+async def send_sub_prompt(update: Update) -> None:
+    text = (
+        f"❗️ Botdan foydalanish uchun avval {REQUIRED_CHAT} guruhiga a’zo bo‘ling.\n\n"
+        "Guruhga qo‘shilgach, <b>«✅ Tekshirish»</b> tugmasini bosing:"
+    )
+    if update.callback_query:
+        try:
+            await update.callback_query.edit_message_text(
+                text, parse_mode="HTML", reply_markup=sub_required_kb()
+            )
+        except Exception:
+            await update.callback_query.message.reply_text(
+                text, parse_mode="HTML", reply_markup=sub_required_kb()
+            )
+    elif update.message:
+        await update.message.reply_text(
+            text, parse_mode="HTML", reply_markup=sub_required_kb()
+        )
 
 
 def get_setting(key: str, default: str = "") -> str:
@@ -336,8 +422,9 @@ def clear_user_steps(context: ContextTypes.DEFAULT_TYPE) -> None:
 def main_menu(user_id: int = 0) -> ReplyKeyboardMarkup:
     keyboard = [
         [KeyboardButton("🔥 Nakrutka (SMM)"), KeyboardButton("📱 Virtual nomer")],
-        [KeyboardButton("💰 Balans"), KeyboardButton("📦 Buyurtmalarim")],
-        [KeyboardButton("📘 Qo‘llanma"), KeyboardButton("⚙️ Sozlamalar / Yordam")],
+        [KeyboardButton("💰 Balans"), KeyboardButton("💳 Balansni to‘ldirish")],
+        [KeyboardButton("📦 Buyurtmalarim"), KeyboardButton("📘 Qo‘llanma")],
+        [KeyboardButton("⚙️ Sozlamalar / Yordam")],
     ]
     if is_admin(user_id):
         keyboard.append([
@@ -374,11 +461,11 @@ def design_menu_kb() -> InlineKeyboardMarkup:
     ])
 
 
-def balance_kb() -> InlineKeyboardMarkup:
+def topup_kb() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup([
         [
             InlineKeyboardButton(
-                "💳 Balans to‘ldirish (Checkout.uz)", callback_data="pay:start"
+                "💳 Checkout.uz orqali to‘ldirish", callback_data="pay:start"
             )
         ],
         [InlineKeyboardButton("⬅️ Yopish", callback_data="close_menu")],
@@ -730,6 +817,44 @@ async def vak_set_status(activation_id: str, status: str) -> dict:
     return await vak_get("setStatus", {"idNum": activation_id, "status": status})
 
 
+async def hero_request(params: dict) -> str:
+    if not HEROSMS_API_KEY:
+        return "ERROR:HEROSMS_API_KEY sozlanmagan"
+    query = {"api_key": HEROSMS_API_KEY, **params}
+    try:
+        async with aiohttp.ClientSession() as session:
+            async with session.get(HEROSMS_API_URL, params=query, timeout=25) as resp:
+                text = (await resp.text()).strip()
+                logger.info("HeroSMS %s status=%s body=%s", params.get("action"), resp.status, text[:200])
+                return text
+    except Exception as exc:
+        logger.exception("HeroSMS xatosi")
+        return f"ERROR:{exc}"
+
+
+async def hero_get_number(srv: str, country: str) -> tuple[str | None, str | None, int, str]:
+    charged = get_sms_price(srv, country, 0.0)
+    res = await hero_request({"action": "getNumber", "service": srv, "country": country})
+    if res.startswith("ACCESS_NUMBER:"):
+        parts = res.split(":")
+        if len(parts) >= 3:
+            return f"hero_{parts[1]}", parts[2], charged, "OK"
+    return None, None, charged, res
+
+
+async def hero_get_sms(activation_id: str) -> str | None:
+    raw_id = activation_id.replace("hero_", "", 1)
+    res = await hero_request({"action": "getStatus", "id": raw_id})
+    if res.startswith("STATUS_OK:"):
+        return res.split(":", 1)[1].strip()
+    return None
+
+
+async def hero_cancel(activation_id: str) -> str:
+    raw_id = activation_id.replace("hero_", "", 1)
+    return await hero_request({"action": "setStatus", "id": raw_id, "status": "8"})
+
+
 async def smm_get_services() -> list[dict]:
     global services_cache
     if not SMM_API_KEY:
@@ -832,14 +957,11 @@ async def smm_create_order(service_id: str, link: str, quantity: int) -> dict:
         return {"error": str(exc)}
 
 
-async def start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    clear_user_steps(context)
-    user = update.effective_user
-    track_user(user)
+async def send_welcome(target_msg, user) -> None:
     ensure_admin_balance(user.id)
     bal = get_balance(user.id)
     banner = get_setting("banner", "✨ <b>Kenzo Smm</b> — tezkor servis boti")
-    await update.message.reply_text(
+    await target_msg.reply_text(
         f"{banner}\n"
         f"👤 {user.first_name} | 🆔 <code>{user.id}</code>\n"
         f"💰 Balans: <b>{bal:,} so‘m</b>\n\n"
@@ -847,6 +969,16 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         parse_mode="HTML",
         reply_markup=main_menu(user.id),
     )
+
+
+async def start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    clear_user_steps(context)
+    user = update.effective_user
+    track_user(user)
+    if not await is_subscribed(context.bot, user.id):
+        await send_sub_prompt(update)
+        return
+    await send_welcome(update.message, user)
 
 
 async def admin_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -864,8 +996,10 @@ async def admin_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     await update.message.reply_text(
         "👨‍💻 <b>Admin panel (@kenzosmmbot)</b>\n"
         f"• Admin: <b>{ADMIN_USERNAME}</b>\n"
+        f"• Majburiy obuna: <b>{REQUIRED_CHAT}</b>\n"
         f"• TopSMM API: <b>{'OK' if SMM_API_KEY else 'YO‘Q'}</b>\n"
         f"• Vak-SMS API: <b>{'OK' if VAKSMS_API_KEY else 'YO‘Q'}</b>\n"
+        f"• HeroSMS API: <b>{'OK' if HEROSMS_API_KEY else 'YO‘Q'}</b>\n"
         f"• Checkout.uz: <b>{'OK' if checkout_ok else 'YO‘Q'}</b> (Shop ID: <code>{CHECKOUT_SHOP_ID or '-'}</code>)\n"
         "• Buyruq: <code>/addbal id summa</code>",
         parse_mode="HTML",
@@ -891,6 +1025,9 @@ async def addbal_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None
 async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     user = update.effective_user
     track_user(user)
+    if not await is_subscribed(context.bot, user.id):
+        await send_sub_prompt(update)
+        return
     ensure_admin_balance(user.id)
     msg = (update.message.text or "").strip()
 
@@ -1123,17 +1260,22 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
         )
     elif msg == "📱 Virtual nomer":
         await update.message.reply_text(
-            "📱 <b>Virtual nomer (Vak-SMS)</b>\nServisni tanlang (Telegram, WhatsApp, Google):",
+            "📱 <b>Virtual nomer</b>\nServisni tanlang (Telegram, WhatsApp, Google):",
             parse_mode="HTML",
             reply_markup=sms_services_kb(),
         )
     elif msg == "💰 Balans":
         bal = get_balance(user.id)
         await update.message.reply_text(
-            f"💰 Joriy balans: <b>{bal:,} so‘m</b>\n"
-            f"Balansni Checkout.uz orqali to‘ldiring yoki {ADMIN_USERNAME} ga murojaat qiling.",
+            f"💰 Joriy balans: <b>{bal:,} so‘m</b>",
             parse_mode="HTML",
-            reply_markup=balance_kb(),
+        )
+    elif msg == "💳 Balansni to‘ldirish":
+        await update.message.reply_text(
+            "💳 <b>Balansni to‘ldirish</b>\n"
+            f"To‘ldirish uchun Checkout.uz tugmasini bosing yoki {ADMIN_USERNAME} ga murojaat qiling.",
+            parse_mode="HTML",
+            reply_markup=topup_kb(),
         )
     elif msg == "📦 Buyurtmalarim":
         sms_rows = db.execute(
@@ -1160,9 +1302,30 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
 
 async def handle_callbacks(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     query = update.callback_query
-    await query.answer()
     data = query.data
-    user_id = query.from_user.id
+    user = query.from_user
+    user_id = user.id
+
+    if data == "check_sub":
+        if await is_subscribed(context.bot, user_id):
+            await query.answer("✅ Obuna tasdiqlandi!", show_alert=False)
+            try:
+                await query.message.delete()
+            except Exception:
+                pass
+            await send_welcome(query.message, user)
+        else:
+            await query.answer(
+                f"❗️ Hali {REQUIRED_CHAT} guruhiga a’zo bo‘lmadingiz!",
+                show_alert=True,
+            )
+        return
+
+    await query.answer()
+
+    if not await is_subscribed(context.bot, user_id):
+        await send_sub_prompt(update)
+        return
 
     if data == "close_menu":
         clear_user_steps(context)
@@ -1257,7 +1420,7 @@ async def handle_callbacks(update: Update, context: ContextTypes.DEFAULT_TYPE) -
             )
     elif data == "sms_back":
         await query.edit_message_text(
-            "📱 <b>Virtual nomer (Vak-SMS)</b>\nServisni tanlang (Telegram, WhatsApp, Google):",
+            "📱 <b>Virtual nomer</b>\nServisni tanlang (Telegram, WhatsApp, Google):",
             parse_mode="HTML",
             reply_markup=sms_services_kb(),
         )
@@ -1270,11 +1433,15 @@ async def handle_callbacks(update: Update, context: ContextTypes.DEFAULT_TYPE) -
         )
     elif data.startswith("sms_buy:"):
         _, srv, country = data.split(":", 2)
-        act_id, phone, charged, info = await vak_get_number(srv, country)
+        if srv == "go":
+            act_id, phone, charged, info = await hero_get_number(srv, country)
+        else:
+            act_id, phone, charged, info = await vak_get_number(srv, country)
+
         if not act_id or not phone:
             hint = (
                 "Bu davlatda hozir bo‘sh nomer yo‘q, boshqa davlatni tanlang."
-                if info == "noNumber"
+                if info in ("noNumber", "NO_NUMBERS")
                 else f"Sabab: <code>{info}</code>"
             )
             await query.edit_message_text(
@@ -1286,7 +1453,10 @@ async def handle_callbacks(update: Update, context: ContextTypes.DEFAULT_TYPE) -
 
         bal = get_balance(user_id)
         if bal < charged:
-            await vak_set_status(act_id, "end")
+            if act_id.startswith("hero_"):
+                await hero_cancel(act_id)
+            else:
+                await vak_set_status(act_id, "end")
             await query.edit_message_text(
                 f"❌ Balans yetarli emas, nomer bekor qilindi.\n💵 Kerak: <b>{charged:,} so‘m</b> | 💰 Sizda: <b>{bal:,} so‘m</b>",
                 parse_mode="HTML",
@@ -1305,7 +1475,7 @@ async def handle_callbacks(update: Update, context: ContextTypes.DEFAULT_TYPE) -
                 (user_id, srv, country, act_id, phone, charged, int(time.time())),
             )
         await query.edit_message_text(
-            "✅ <b>Virtual nomer olindi (Vak-SMS)!</b>\n"
+            "✅ <b>Virtual nomer olindi!</b>\n"
             f"• Servis: <b>{srv.upper()}</b>\n"
             f"• Nomer: <code>{phone}</code>\n"
             f"• Narx: <b>{charged:,} so‘m</b>\n"
@@ -1315,7 +1485,9 @@ async def handle_callbacks(update: Update, context: ContextTypes.DEFAULT_TYPE) -
         )
     elif data.startswith("sms_chk:"):
         act_id = data.split(":", 1)[1]
-        code = await vak_get_sms(act_id)
+        code = await (
+            hero_get_sms(act_id) if act_id.startswith("hero_") else vak_get_sms(act_id)
+        )
         if code:
             with db:
                 db.execute(
@@ -1334,7 +1506,10 @@ async def handle_callbacks(update: Update, context: ContextTypes.DEFAULT_TYPE) -
             )
     elif data.startswith("sms_cancel:"):
         act_id = data.split(":", 1)[1]
-        await vak_set_status(act_id, "end")
+        if act_id.startswith("hero_"):
+            await hero_cancel(act_id)
+        else:
+            await vak_set_status(act_id, "end")
         row = db.execute(
             "SELECT charged_cost, status FROM sms_orders WHERE activation_id = ? AND user_id = ?",
             (act_id, user_id),
@@ -1416,7 +1591,7 @@ async def handle_callbacks(update: Update, context: ContextTypes.DEFAULT_TYPE) -
         )
     elif data == "guide:sms":
         await query.edit_message_text(
-            "📘 Servisni tanlang → davlatni bosing → Vak-SMS orqali nomer oling → SMS kodni tekshiring."
+            "📘 Servisni tanlang → davlatni bosing → nomer oling → SMS kodni tekshiring."
         )
 
 
