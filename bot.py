@@ -85,6 +85,17 @@ HEROSMS_API_URL = clean_url(
     "https://hero-sms.com/stubs/handler_api.php",
 )
 HEROSMS_API_KEY = os.environ.get("HEROSMS_API_KEY", "").strip()
+HEROSMS_COUNTRY_MAP = {
+    "uz": "40",
+    "ru": "0",
+    "id": "6",
+    "us": "187",
+    "ph": "4",
+    "de": "43",
+    "kz": "2",
+    "in": "22",
+    "tr": "62",
+}
 
 # To'lov: Checkout.uz API v1
 CHECKOUT_API_URL = clean_url(os.environ.get("CHECKOUT_API_URL", ""), "")
@@ -834,7 +845,8 @@ async def hero_request(params: dict) -> str:
 
 async def hero_get_number(srv: str, country: str) -> tuple[str | None, str | None, int, str]:
     charged = get_sms_price(srv, country, 0.0)
-    res = await hero_request({"action": "getNumber", "service": srv, "country": country})
+    country_id = HEROSMS_COUNTRY_MAP.get(country, country)
+    res = await hero_request({"action": "getNumber", "service": srv, "country": country_id})
     if res.startswith("ACCESS_NUMBER:"):
         parts = res.split(":")
         if len(parts) >= 3:
