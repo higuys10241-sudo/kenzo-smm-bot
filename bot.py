@@ -204,6 +204,12 @@ DEFAULT_SMM_PRESETS: dict[str, list[dict]] = {
             "rate": 3000.0,
             "is_preset": True,
         },
+        {
+            "service": os.environ.get("IG_SUB_SID", "ig_subs"),
+            "name": "Instagram obunachi",
+            "rate": 15000.0,
+            "is_preset": True,
+        },
     ],
 }
 
@@ -922,12 +928,15 @@ def select_balanced_services(all_services: list[dict], plat: str) -> list[dict]:
         return presets + picked_api[:3]
 
     if plat_l == "instagram":
-        view_api = [
-            s
-            for s in plat_services
-            if any(k in f"{s.get('name', '')}".lower() for k in ("view", "prosmotr", "reels"))
-        ]
-        return presets + view_api[:4]
+        picked_api: list[dict] = []
+        for kw in ("view", "prosmotr", "reels", "follow", "sub", "obuna"):
+            match = next(
+                (s for s in plat_services if kw in f"{s.get('name', '')}".lower()),
+                None,
+            )
+            if match and match not in picked_api:
+                picked_api.append(match)
+        return presets + picked_api[:4]
 
     normal = [s for s in plat_services if not is_premium_service(s)]
     premium = [s for s in plat_services if is_premium_service(s)]
@@ -950,7 +959,7 @@ async def smm_create_order(service_id: str, link: str, quantity: int) -> dict:
         return {"error": "SMM_API_KEY sozlanmagan"}
     if str(service_id).startswith(("tg_", "yt_", "ig_")):
         return {
-            "error": "Bu xizmat uchun TopSMM service ID (TG_SUB_SID / TG_REACT_SID / YT_* / IG_VIEW_SID) sozlanmagan"
+            "error": "Bu xizmat uchun TopSMM service ID (TG_SUB_SID / TG_REACT_SID / YT_* / IG_VIEW_SID / IG_SUB_SID) sozlanmagan"
         }
     payload = {
         "key": SMM_API_KEY,
