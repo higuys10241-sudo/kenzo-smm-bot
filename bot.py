@@ -37,6 +37,7 @@ if not ADMIN_USERNAME.startswith("@"):
 PORT = int(os.environ.get("PORT", "10000"))
 
 ADMIN_FLOOR_BALANCE = 1_000_000
+REF_BONUS_UZS = int(os.environ.get("REF_BONUS_UZS", "500"))
 
 # Majburiy obuna guruhi
 REQUIRED_CHAT = os.environ.get("REQUIRED_CHAT", "@youtubekanalsavdo2").strip()
@@ -79,7 +80,7 @@ VAKSMS_API_KEY = os.environ.get("VAKSMS_API_KEY", "").strip()
 SMS_MARKUP_PCT = float(os.environ.get("SMS_MARKUP_PCT", "40"))
 VAKSMS_TG_PRICE = int(os.environ.get("VAKSMS_TG_PRICE", "25000"))
 
-# HeroSMS API (Google uchun)
+# HeroSMS API
 HEROSMS_API_URL = clean_url(
     os.environ.get("HEROSMS_API_URL", ""),
     "https://hero-sms.com/stubs/handler_api.php",
@@ -96,6 +97,14 @@ HEROSMS_COUNTRY_MAP = {
     "in": "22",
     "tr": "62",
 }
+
+# SMS.TC API
+SMSTC_API_URL = clean_url(
+    os.environ.get("SMSTC_API_URL", ""),
+    "https://sms.tc/stubs/handler_api.php",
+)
+SMSTC_API_KEY = os.environ.get("SMSTC_API_KEY", "").strip()
+SMSTC_COUNTRY_MAP = HEROSMS_COUNTRY_MAP
 
 # To'lov: Checkout.uz API v1
 CHECKOUT_API_URL = clean_url(os.environ.get("CHECKOUT_API_URL", ""), "")
@@ -116,6 +125,7 @@ MAIN_MENU_BUTTONS = {
     "📱 Virtual nomer",
     "💰 Balans",
     "💳 Balansni to‘ldirish",
+    "🎁 Referal",
     "📦 Buyurtmalarim",
     "📘 Qo‘llanma",
     "⚙️ Sozlamalar / Yordam",
@@ -233,10 +243,18 @@ def init_db() -> sqlite3.Connection:
             user_id INTEGER PRIMARY KEY,
             username TEXT DEFAULT '',
             first_name TEXT DEFAULT '',
+            referrer_id INTEGER DEFAULT 0,
+            ref_bonus_paid INTEGER NOT NULL DEFAULT 0,
             last_seen INTEGER NOT NULL DEFAULT 0
         )
         """
     )
+    cols = [r[1] for r in conn.execute("PRAGMA table_info(users)").fetchall()]
+    if "referrer_id" not in cols:
+        conn.execute("ALTER TABLE users ADD COLUMN referrer_id INTEGER DEFAULT 0")
+    if "ref_bonus_paid" not in cols:
+        conn.execute("ALTER TABLE users ADD COLUMN ref_bonus_paid INTEGER NOT NULL DEFAULT 0")
+
     conn.execute(
         """
         CREATE TABLE IF NOT EXISTS settings (
@@ -288,6 +306,9 @@ def init_db() -> sqlite3.Connection:
     conn.execute(
         "INSERT OR IGNORE INTO settings (key, value) VALUES ('theme_emoji', '✨')"
     )
+    conn.execute(
+        "INSERT OR IGNORE INTO settings (key, value) VALUES ('sms_provider', 'vaksms')"
+    )
 
     now = int(time.time())
     for uid, uname, fname, bal in SEED_USERS:
@@ -311,6 +332,11 @@ services_cache: list[dict] = []
 
 def is_admin(user_id: int) -> bool:
     return bool(ADMIN_ID and user_id == ADMIN_ID)
+
+
+def get_active_sms_provider() -> str:
+    val = get_setting("sms_provider", "vaksms").lower()
+    return val if val in ("vaksms", "herosms", "smstc") else "vaksms"
 
 
 def sub_required_kb() -> InlineKeyboardMarkup:
@@ -367,21 +393,83 @@ def set_setting(key: str, value: str) -> None:
         )
 
 
-def track_user(user) -> None:
+def track_user(user, referrer_id: int = 0) -> None:
     if not user:
         return
     uname = f"@{user.username}" if user.username else ""
+    now = int(time.time())
     with db:
+        existing = db.execute(
+            "SELECT referrer_id FROM users WHERE user_id = ?", (user.id,)
+        ).fetchone()
+        valid_ref = (
+            referrer_id
+            if (referrer_id and referrer_id != user.id and not existing)
+            else (int(existing[0]) if existing else 0)
+        )
         db.execute(
             """
-            INSERT INTO users (user_id, username, first_name, last_seen) VALUES (?, ?, ?, ?)
+            INSERT INTO users (user_id, username, first_name, referrer_id, ref_bonus_paid, last_seen)
+            VALUES (?, ?, ?, ?, 0, ?)
             ON CONFLICT(user_id) DO UPDATE SET
                 username = excluded.username,
                 first_name = excluded.first_name,
                 last_seen = excluded.last_seen
             """,
-            (user.id, uname, user.first_name or "", int(time.time())),
+            (user.id, uname, user.first_name or "", valid_ref, now),
         )
+        db.execute(
+            "INSERT OR IGNORE INTO balances (user_id, balance) VALUES (?, 0)",
+            (user.id,),
+        )
+
+
+async def claim_referral_bonus_if_eligible(bot, user_id: int) -> None:
+    if REF_BONUS_UZS <= 0:
+        return
+    row = db.execute(
+        "SELECT referrer_id, ref_bonus_paid FROM users WHERE user_id = ?", (user_id,)
+    ).fetchone()
+    if not row:
+        return
+    ref_id, paid = int(row[0] or 0), int(row[1] or 0)
+    if not ref_id or ref_id == user_id or paid:
+        return
+    with db:
+        cur = db.execute(
+            "UPDATE users SET ref_bonus_paid = 1 WHERE user_id = ? AND ref_bonus_paid = 0",
+            (user_id,),
+        )
+        if cur.rowcount == 0:
+            return
+        db.execute(
+            """
+            INSERT INTO balances (user_id, balance) VALUES (?, ?)
+            ON CONFLICT(user_id) DO UPDATE SET balance = balance + excluded.balance
+            """,
+            (ref_id, REF_BONUS_UZS),
+        )
+    try:
+        await bot.send_message(
+            ref_id,
+            f"🎁 Yangi referal tasdiqlandi! Balansingizga <b>+{REF_BONUS_UZS:,} so‘m</b> bonus qo‘shildi.",
+            parse_mode="HTML",
+        )
+    except Exception:
+        pass
+
+
+def get_referral_stats(user_id: int) -> tuple[int, int]:
+    cnt_row = db.execute(
+        "SELECT COUNT(*) FROM users WHERE referrer_id = ?", (user_id,)
+    ).fetchone()
+    paid_row = db.execute(
+        "SELECT COUNT(*) FROM users WHERE referrer_id = ? AND ref_bonus_paid = 1",
+        (user_id,),
+    ).fetchone()
+    invited = int(cnt_row[0]) if cnt_row else 0
+    earned = (int(paid_row[0]) if paid_row else 0) * REF_BONUS_UZS
+    return invited, earned
 
 
 def ensure_admin_balance(user_id: int) -> None:
@@ -446,8 +534,8 @@ def main_menu(user_id: int = 0) -> ReplyKeyboardMarkup:
     keyboard = [
         [KeyboardButton("🔥 Nakrutka (SMM)"), KeyboardButton("📱 Virtual nomer")],
         [KeyboardButton("💰 Balans"), KeyboardButton("💳 Balansni to‘ldirish")],
-        [KeyboardButton("📦 Buyurtmalarim"), KeyboardButton("📘 Qo‘llanma")],
-        [KeyboardButton("⚙️ Sozlamalar / Yordam")],
+        [KeyboardButton("🎁 Referal"), KeyboardButton("📦 Buyurtmalarim")],
+        [KeyboardButton("📘 Qo‘llanma"), KeyboardButton("⚙️ Sozlamalar / Yordam")],
     ]
     if is_admin(user_id):
         keyboard.append([
@@ -459,6 +547,7 @@ def main_menu(user_id: int = 0) -> ReplyKeyboardMarkup:
 
 
 def admin_menu_kb() -> InlineKeyboardMarkup:
+    prov = get_active_sms_provider()
     return InlineKeyboardMarkup([
         [
             InlineKeyboardButton("➕ Balans qo‘shish", callback_data="adm:addbal"),
@@ -467,6 +556,23 @@ def admin_menu_kb() -> InlineKeyboardMarkup:
         [
             InlineKeyboardButton("📢 Broadcast xabar", callback_data="adm:broadcast"),
             InlineKeyboardButton("📊 Statistika", callback_data="adm:stats"),
+        ],
+        [
+            InlineKeyboardButton("💼 Sayt balanslari", callback_data="adm:balances"),
+        ],
+        [
+            InlineKeyboardButton(
+                f"{'✅ ' if prov == 'vaksms' else ''}Vak-SMS",
+                callback_data="adm:sms:vaksms",
+            ),
+            InlineKeyboardButton(
+                f"{'✅ ' if prov == 'herosms' else ''}HeroSMS",
+                callback_data="adm:sms:herosms",
+            ),
+            InlineKeyboardButton(
+                f"{'✅ ' if prov == 'smstc' else ''}SMS.TC",
+                callback_data="adm:sms:smstc",
+            ),
         ],
         [InlineKeyboardButton("⬅️ Yopish", callback_data="close_menu")],
     ])
@@ -849,10 +955,12 @@ async def hero_request(params: dict) -> str:
             async with session.get(HEROSMS_API_URL, params=query, timeout=25) as resp:
                 text = (await resp.text()).strip()
                 logger.info("HeroSMS %s status=%s body=%s", params.get("action"), resp.status, text[:200])
+                if not text:
+                    return f"ERROR:HTTP_{resp.status}_EMPTY"
                 return text
     except Exception as exc:
         logger.exception("HeroSMS xatosi")
-        return f"ERROR:{exc}"
+        return f"ERROR:{type(exc).__name__}:{exc}"
 
 
 async def hero_get_number(srv: str, country: str) -> tuple[str | None, str | None, int, str]:
@@ -877,6 +985,126 @@ async def hero_get_sms(activation_id: str) -> str | None:
 async def hero_cancel(activation_id: str) -> str:
     raw_id = activation_id.replace("hero_", "", 1)
     return await hero_request({"action": "setStatus", "id": raw_id, "status": "8"})
+
+
+async def smstc_request(params: dict) -> str:
+    if not SMSTC_API_KEY:
+        return "ERROR:SMSTC_API_KEY sozlanmagan"
+    query = {"api_key": SMSTC_API_KEY, **params}
+    try:
+        async with aiohttp.ClientSession() as session:
+            async with session.get(SMSTC_API_URL, params=query, timeout=25) as resp:
+                text = (await resp.text()).strip()
+                logger.info("SMSTC %s status=%s body=%s", params.get("action"), resp.status, text[:200])
+                if not text:
+                    return f"ERROR:HTTP_{resp.status}_EMPTY"
+                return text
+    except Exception as exc:
+        logger.exception("SMSTC xatosi")
+        return f"ERROR:{type(exc).__name__}:{exc}"
+
+
+async def smstc_get_number(srv: str, country: str) -> tuple[str | None, str | None, int, str]:
+    charged = get_sms_price(srv, country, 0.0)
+    country_id = SMSTC_COUNTRY_MAP.get(country, country)
+    res = await smstc_request({"action": "getNumber", "service": srv, "country": country_id})
+    if res.startswith("ACCESS_NUMBER:"):
+        parts = res.split(":")
+        if len(parts) >= 3:
+            return f"smstc_{parts[1]}", parts[2], charged, "OK"
+    return None, None, charged, res
+
+
+async def smstc_get_sms(activation_id: str) -> str | None:
+    raw_id = activation_id.replace("smstc_", "", 1)
+    res = await smstc_request({"action": "getStatus", "id": raw_id})
+    if res.startswith("STATUS_OK:"):
+        return res.split(":", 1)[1].strip()
+    return None
+
+
+async def smstc_cancel(activation_id: str) -> str:
+    raw_id = activation_id.replace("smstc_", "", 1)
+    return await smstc_request({"action": "setStatus", "id": raw_id, "status": "8"})
+
+
+async def dispatch_get_number(srv: str, country: str) -> tuple[str | None, str | None, int, str]:
+    prov = get_active_sms_provider()
+    if prov == "herosms":
+        return await hero_get_number(srv, country)
+    if prov == "smstc":
+        return await smstc_get_number(srv, country)
+    return await vak_get_number(srv, country)
+
+
+async def dispatch_get_sms(activation_id: str) -> str | None:
+    if activation_id.startswith("hero_"):
+        return await hero_get_sms(activation_id)
+    if activation_id.startswith("smstc_"):
+        return await smstc_get_sms(activation_id)
+    return await vak_get_sms(activation_id)
+
+
+async def dispatch_cancel(activation_id: str) -> None:
+    if activation_id.startswith("hero_"):
+        await hero_cancel(activation_id)
+    elif activation_id.startswith("smstc_"):
+        await smstc_cancel(activation_id)
+    else:
+        await vak_set_status(activation_id, "end")
+
+
+async def fetch_provider_balances() -> list[str]:
+    lines: list[str] = []
+
+    # TopSMM
+    if SMM_API_KEY:
+        try:
+            async with aiohttp.ClientSession() as session:
+                async with session.post(
+                    SMM_API_URL, data={"key": SMM_API_KEY, "action": "balance"}, timeout=15
+                ) as resp:
+                    raw = (await resp.text()).strip()
+                    data = json.loads(raw) if raw else {}
+                    bal = data.get("balance") if isinstance(data, dict) else raw
+                    curr = data.get("currency", "") if isinstance(data, dict) else ""
+                    lines.append(f"• TopSMM: <b>{bal} {curr}</b>".strip())
+        except Exception as exc:
+            lines.append(f"• TopSMM: <code>xato ({exc})</code>")
+    else:
+        lines.append("• TopSMM: <i>kalit yo‘q</i>")
+
+    # Vak-SMS
+    if VAKSMS_API_KEY:
+        res = await vak_get("getBalance", {})
+        if "balance" in res:
+            lines.append(f"• Vak-SMS: <b>{res['balance']}</b>")
+        else:
+            lines.append(f"• Vak-SMS: <code>{res.get('error') or res}</code>")
+    else:
+        lines.append("• Vak-SMS: <i>kalit yo‘q</i>")
+
+    # HeroSMS
+    if HEROSMS_API_KEY:
+        res = await hero_request({"action": "getBalance"})
+        if res.startswith("ACCESS_BALANCE:"):
+            lines.append(f"• HeroSMS: <b>{res.split(':', 1)[1]}</b>")
+        else:
+            lines.append(f"• HeroSMS: <code>{res}</code>")
+    else:
+        lines.append("• HeroSMS: <i>kalit yo‘q</i>")
+
+    # SMS.TC
+    if SMSTC_API_KEY:
+        res = await smstc_request({"action": "getBalance"})
+        if res.startswith("ACCESS_BALANCE:"):
+            lines.append(f"• SMS.TC: <b>{res.split(':', 1)[1]}</b>")
+        else:
+            lines.append(f"• SMS.TC: <code>{res}</code>")
+    else:
+        lines.append("• SMS.TC: <i>kalit yo‘q</i>")
+
+    return lines
 
 
 async def smm_get_services() -> list[dict]:
@@ -919,9 +1147,7 @@ async def smm_create_order(service_id: str, link: str, quantity: int) -> dict:
     if not SMM_API_KEY:
         return {"error": "SMM_API_KEY sozlanmagan"}
     if str(service_id).startswith(("tg_", "yt_", "ig_")):
-        return {
-            "error": "Bu xizmat uchun TopSMM service ID sozlanmagan"
-        }
+        return {"error": "Bu xizmat uchun TopSMM service ID sozlanmagan"}
     payload = {
         "key": SMM_API_KEY,
         "action": "add",
@@ -956,10 +1182,16 @@ async def send_welcome(target_msg, user) -> None:
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     clear_user_steps(context)
     user = update.effective_user
-    track_user(user)
+    ref_id = 0
+    if context.args:
+        arg = context.args[0].strip()
+        if arg.startswith("ref_") and arg[4:].isdigit():
+            ref_id = int(arg[4:])
+    track_user(user, referrer_id=ref_id)
     if not await is_subscribed(context.bot, user.id):
         await send_sub_prompt(update)
         return
+    await claim_referral_bonus_if_eligible(context.bot, user.id)
     await send_welcome(update.message, user)
 
 
@@ -975,13 +1207,16 @@ async def admin_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         return
     ensure_admin_balance(uid)
     checkout_ok = bool(CHECKOUT_API_KEY or CHECKOUT_SHOP_ID or CHECKOUT_PAY_URL)
+    prov = get_active_sms_provider().upper()
     await update.message.reply_text(
         "👨‍💻 <b>Admin panel (@kenzosmmbot)</b>\n"
         f"• Admin: <b>{ADMIN_USERNAME}</b>\n"
+        f"• Faol SMS server: <b>{prov}</b>\n"
         f"• Majburiy obuna: <b>{REQUIRED_CHAT}</b>\n"
         f"• TopSMM API: <b>{'OK' if SMM_API_KEY else 'YO‘Q'}</b>\n"
         f"• Vak-SMS API: <b>{'OK' if VAKSMS_API_KEY else 'YO‘Q'}</b>\n"
         f"• HeroSMS API: <b>{'OK' if HEROSMS_API_KEY else 'YO‘Q'}</b>\n"
+        f"• SMS.TC API: <b>{'OK' if SMSTC_API_KEY else 'YO‘Q'}</b>\n"
         f"• Checkout.uz: <b>{'OK' if checkout_ok else 'YO‘Q'}</b> (Shop ID: <code>{CHECKOUT_SHOP_ID or '-'}</code>)\n"
         "• Buyruq: <code>/addbal id summa</code>",
         parse_mode="HTML",
@@ -1010,6 +1245,7 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
     if not await is_subscribed(context.bot, user.id):
         await send_sub_prompt(update)
         return
+    await claim_referral_bonus_if_eligible(context.bot, user.id)
     ensure_admin_balance(user.id)
     msg = (update.message.text or "").strip()
 
@@ -1206,8 +1442,9 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
     if msg == "👑 Admin boshqaruvi":
         if not is_admin(user.id):
             return
+        prov = get_active_sms_provider().upper()
         await update.message.reply_text(
-            "👑 <b>Admin boshqaruvi</b>\nKerakli amalni tanlang:",
+            f"👑 <b>Admin boshqaruvi</b>\nFaol SMS server: <b>{prov}</b>",
             parse_mode="HTML",
             reply_markup=admin_menu_kb(),
         )
@@ -1259,6 +1496,18 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
             parse_mode="HTML",
             reply_markup=topup_kb(),
         )
+    elif msg == "🎁 Referal":
+        bot_username = (await context.bot.get_me()).username or ""
+        ref_link = f"https://t.me/{bot_username}?start=ref_{user.id}"
+        invited, earned = get_referral_stats(user.id)
+        await update.message.reply_text(
+            "🎁 <b>Referal dasturi</b>\n"
+            f"• Taklif qilinganlar: <b>{invited}</b> ta\n"
+            f"• Bonus: <b>{REF_BONUS_UZS:,} so‘m</b> (obuna tasdiqlangach)\n"
+            f"• Topilgan bonus: <b>{earned:,} so‘m</b>\n\n"
+            f"🔗 Sizning havolangiz:\n<code>{ref_link}</code>",
+            parse_mode="HTML",
+        )
     elif msg == "📦 Buyurtmalarim":
         sms_rows = db.execute(
             "SELECT service, phone, charged_cost, status, code FROM sms_orders WHERE user_id = ? ORDER BY id DESC LIMIT 5",
@@ -1290,6 +1539,8 @@ async def handle_callbacks(update: Update, context: ContextTypes.DEFAULT_TYPE) -
 
     if data == "check_sub":
         if await is_subscribed(context.bot, user_id):
+            track_user(user)
+            await claim_referral_bonus_if_eligible(context.bot, user_id)
             await query.answer("✅ Obuna tasdiqlandi!", show_alert=False)
             try:
                 await query.message.delete()
@@ -1339,6 +1590,22 @@ async def handle_callbacks(update: Update, context: ContextTypes.DEFAULT_TYPE) -
                 f"📊 <b>Statistika</b>\n• Foydalanuvchilar: <b>{users_cnt}</b>\n• To‘lovlar: <b>{paid_cnt}</b>\n• SMS buyurtmalar: <b>{sms_cnt}</b>",
                 parse_mode="HTML",
             )
+        elif data == "adm:balances":
+            bal_lines = await fetch_provider_balances()
+            await query.edit_message_text(
+                "💼 <b>Saytlardagi balanslar (faqat Admin)</b>\n" + "\n".join(bal_lines),
+                parse_mode="HTML",
+                reply_markup=admin_menu_kb(),
+            )
+        elif data.startswith("adm:sms:"):
+            new_prov = data.split(":", 2)[2]
+            if new_prov in ("vaksms", "herosms", "smstc"):
+                set_setting("sms_provider", new_prov)
+                await query.edit_message_text(
+                    f"✅ SMS server almashtirildi: <b>{new_prov.upper()}</b>",
+                    parse_mode="HTML",
+                    reply_markup=admin_menu_kb(),
+                )
         elif data == "des:banner":
             context.user_data["admin_step"] = "banner"
             await query.edit_message_text(
@@ -1415,10 +1682,7 @@ async def handle_callbacks(update: Update, context: ContextTypes.DEFAULT_TYPE) -
         )
     elif data.startswith("sms_buy:"):
         _, srv, country = data.split(":", 2)
-        if srv == "go":
-            act_id, phone, charged, info = await hero_get_number(srv, country)
-        else:
-            act_id, phone, charged, info = await vak_get_number(srv, country)
+        act_id, phone, charged, info = await dispatch_get_number(srv, country)
 
         if not act_id or not phone:
             hint = (
@@ -1435,10 +1699,7 @@ async def handle_callbacks(update: Update, context: ContextTypes.DEFAULT_TYPE) -
 
         bal = get_balance(user_id)
         if bal < charged:
-            if act_id.startswith("hero_"):
-                await hero_cancel(act_id)
-            else:
-                await vak_set_status(act_id, "end")
+            await dispatch_cancel(act_id)
             await query.edit_message_text(
                 f"❌ Balans yetarli emas, nomer bekor qilindi.\n💵 Kerak: <b>{charged:,} so‘m</b> | 💰 Sizda: <b>{bal:,} so‘m</b>",
                 parse_mode="HTML",
@@ -1467,9 +1728,7 @@ async def handle_callbacks(update: Update, context: ContextTypes.DEFAULT_TYPE) -
         )
     elif data.startswith("sms_chk:"):
         act_id = data.split(":", 1)[1]
-        code = await (
-            hero_get_sms(act_id) if act_id.startswith("hero_") else vak_get_sms(act_id)
-        )
+        code = await dispatch_get_sms(act_id)
         if code:
             with db:
                 db.execute(
@@ -1488,10 +1747,7 @@ async def handle_callbacks(update: Update, context: ContextTypes.DEFAULT_TYPE) -
             )
     elif data.startswith("sms_cancel:"):
         act_id = data.split(":", 1)[1]
-        if act_id.startswith("hero_"):
-            await hero_cancel(act_id)
-        else:
-            await vak_set_status(act_id, "end")
+        await dispatch_cancel(act_id)
         row = db.execute(
             "SELECT charged_cost, status FROM sms_orders WHERE activation_id = ? AND user_id = ?",
             (act_id, user_id),
