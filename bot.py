@@ -1,6 +1,7 @@
 import asyncio
 import json
 import logging
+import math
 import os
 import re
 import sqlite3
@@ -74,6 +75,15 @@ SMM_API_URL = clean_url(os.environ.get("SMM_API_URL", ""), "https://topsmm.uz/ap
 SMM_API_KEY = os.environ.get("SMM_API_KEY", "").strip()
 SMM_MARKUP_PCT = 25.0
 
+# Stars / Gift / Premium kursi va ustamasi (verguldan keyin 0, butun songa +1)
+RUB_TO_UZS = 147.17
+SP_MARKUP = 1.25
+
+
+def rub_to_uzs_final(rub: float) -> int:
+    return math.ceil(rub * RUB_TO_UZS * SP_MARKUP)
+
+
 # Virtual nomer: Vak-SMS API
 VAKSMS_API_URL = clean_url(os.environ.get("VAKSMS_API_URL", ""), "https://vak-sms.com/api")
 VAKSMS_API_KEY = os.environ.get("VAKSMS_API_KEY", "").strip()
@@ -123,6 +133,8 @@ CHECKOUT_MIN_AMOUNT = int(os.environ.get("CHECKOUT_MIN_AMOUNT", "1000"))
 MAIN_MENU_BUTTONS = {
     "🔥 Nakrutka (SMM)",
     "📱 Virtual nomer",
+    "⭐️ Stars va Premium",
+    "🎮 PUBG UC",
     "💰 Balans",
     "💳 Balansni to‘ldirish",
     "🎁 Referal",
@@ -172,60 +184,61 @@ SMS_SERVICE_MAP = {
     "go": "go",
 }
 
+PUBG_UC_PACKS = {
+    "60": ("60 UC", 12_000),
+    "325": ("325 UC", 60_000),
+    "660": ("660 UC", 120_000),
+    "1800": ("1800 UC", 300_000),
+    "3850": ("3850 UC", 600_000),
+    "8100": ("8100 UC", 1_200_000),
+}
+
+STARS_PREMIUM_CATALOG: dict[str, list[dict]] = {
+    "gift": [
+        {"id": "2072", "name": "💖 Gulli Yurakcha", "rub": 75.00, "unit": "each"},
+        {"id": "2073", "name": "🤍 Oq Rangli Ayiqcha", "rub": 75.00, "unit": "each"},
+        {"id": "2074", "name": "🧸 Qalpoqli Ayiqcha", "rub": 75.00, "unit": "each"},
+        {"id": "2075", "name": "🩷 Pushtirang Ayiqcha", "rub": 75.00, "unit": "each"},
+        {"id": "2076", "name": "🐻 Usta Ayiqcha", "rub": 75.00, "unit": "each"},
+        {"id": "2077", "name": "🍯 Asalchi Ayiqcha", "rub": 75.00, "unit": "each"},
+        {"id": "2078", "name": "🐰 Quyon Kiyimdagi Ayiqcha", "rub": 75.00, "unit": "each"},
+        {"id": "2079", "name": "🤡 Masqaraboz Ayiqcha", "rub": 75.00, "unit": "each"},
+        {"id": "2080", "name": "🎄 Yangi Yil Archasi", "rub": 75.00, "unit": "each"},
+        {"id": "1945", "name": "💝 Lentali yurak", "rub": 21.00, "unit": "each"},
+        {"id": "1946", "name": "🧸 Ayiqcha", "rub": 21.00, "unit": "each"},
+        {"id": "1947", "name": "🎁 Sovg‘a", "rub": 34.00, "unit": "each"},
+        {"id": "1948", "name": "🌹 Atirgul", "rub": 34.00, "unit": "each"},
+        {"id": "1949", "name": "🎂 Tort", "rub": 67.00, "unit": "each"},
+        {"id": "1950", "name": "💐 Guldasta", "rub": 67.00, "unit": "each"},
+        {"id": "1951", "name": "🚀 Raketa", "rub": 68.00, "unit": "each"},
+        {"id": "1952", "name": "🏆 Kubok", "rub": 132.00, "unit": "each"},
+        {"id": "1953", "name": "💍 Uzuk", "rub": 132.00, "unit": "each"},
+        {"id": "1954", "name": "💎 Olmos", "rub": 132.00, "unit": "each"},
+    ],
+    "stars": [
+        {"id": "1482", "name": "🌟 Yulduz (Post uchun)", "rub": 1759.8964, "unit": "1k"},
+        {"id": "1423", "name": "🌟 Yulduz (Akkauntga)", "rub": 1749.0765, "unit": "1k"},
+    ],
+    "premium": [
+        {"id": "1442", "name": "⭐️ 3 oylik Premium", "rub": 1383.763, "unit": "each"},
+        {"id": "1443", "name": "⭐️ 6 oylik Premium", "rub": 1815.4971, "unit": "each"},
+    ],
+}
+
 DEFAULT_SMM_PRESETS: dict[str, list[dict]] = {
     "telegram": [
-        {
-            "service": "1042",
-            "name": "Obuna",
-            "rate": 4717.36,
-            "is_preset": True,
-        },
-        {
-            "service": "1365",
-            "name": "Obuna (30 kun kafolat)",
-            "rate": 5202.06,
-            "is_preset": True,
-        },
-        {
-            "service": "2142",
-            "name": "Obuna (kafolat)",
-            "rate": 23748.11,
-            "is_preset": True,
-        },
-        {
-            "service": "917",
-            "name": "Reaksiya",
-            "rate": 1399.69,
-            "is_preset": True,
-        },
+        {"service": "1042", "name": "Obuna", "rate": 4717.36, "is_preset": True},
+        {"service": "1365", "name": "Obuna (30 kun kafolat)", "rate": 5202.06, "is_preset": True},
+        {"service": "2142", "name": "Obuna (kafolat)", "rate": 23748.11, "is_preset": True},
+        {"service": "917", "name": "Reaksiya", "rate": 1399.69, "is_preset": True},
     ],
     "youtube": [
-        {
-            "service": "353",
-            "name": "Obuna",
-            "rate": 63781.06,
-            "is_preset": True,
-        },
-        {
-            "service": "375",
-            "name": "Prosmotr",
-            "rate": 8863.60,
-            "is_preset": True,
-        },
+        {"service": "353", "name": "Obuna", "rate": 63781.06, "is_preset": True},
+        {"service": "375", "name": "Prosmotr", "rate": 8863.60, "is_preset": True},
     ],
     "instagram": [
-        {
-            "service": "2001",
-            "name": "Obuna",
-            "rate": 12400.60,
-            "is_preset": True,
-        },
-        {
-            "service": "923",
-            "name": "Prosmotr",
-            "rate": 611.88,
-            "is_preset": True,
-        },
+        {"service": "2001", "name": "Obuna (kafolatli)", "rate": 12400.60, "is_preset": True},
+        {"service": "923", "name": "Prosmotr", "rate": 611.88, "is_preset": True},
     ],
 }
 
@@ -256,12 +269,7 @@ def init_db() -> sqlite3.Connection:
         conn.execute("ALTER TABLE users ADD COLUMN ref_bonus_paid INTEGER NOT NULL DEFAULT 0")
 
     conn.execute(
-        """
-        CREATE TABLE IF NOT EXISTS settings (
-            key TEXT PRIMARY KEY,
-            value TEXT NOT NULL
-        )
-        """
+        "CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)"
     )
     conn.execute(
         """
@@ -275,6 +283,20 @@ def init_db() -> sqlite3.Connection:
             charged_cost INTEGER NOT NULL DEFAULT 0,
             status TEXT NOT NULL DEFAULT 'WAIT',
             code TEXT DEFAULT '',
+            created_at INTEGER NOT NULL
+        )
+        """
+    )
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS pubg_orders (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id INTEGER NOT NULL,
+            pack_key TEXT NOT NULL,
+            pack_name TEXT NOT NULL,
+            player_id TEXT NOT NULL,
+            price INTEGER NOT NULL,
+            status TEXT NOT NULL DEFAULT 'PENDING',
             created_at INTEGER NOT NULL
         )
         """
@@ -505,7 +527,7 @@ def set_balance(user_id: int, amount: int) -> None:
 
 
 def apply_smm_markup(base_rate_1k: float) -> float:
-    return round(float(base_rate_1k) * (1.0 + SMM_MARKUP_PCT / 100.0), 2)
+    return float(math.ceil(float(base_rate_1k) * (1.0 + SMM_MARKUP_PCT / 100.0)))
 
 
 def get_sms_price(srv: str, country: str, base_price: float = 0.0) -> int:
@@ -526,6 +548,14 @@ def clear_user_steps(context: ContextTypes.DEFAULT_TYPE) -> None:
         "smm_svc_id",
         "smm_svc_name",
         "smm_rate_1k",
+        "pubg_step",
+        "pubg_pack",
+        "sp_step",
+        "sp_svc_id",
+        "sp_svc_name",
+        "sp_unit",
+        "sp_price",
+        "sp_link",
     ):
         context.user_data.pop(k, None)
 
@@ -533,6 +563,7 @@ def clear_user_steps(context: ContextTypes.DEFAULT_TYPE) -> None:
 def main_menu(user_id: int = 0) -> ReplyKeyboardMarkup:
     keyboard = [
         [KeyboardButton("🔥 Nakrutka (SMM)"), KeyboardButton("📱 Virtual nomer")],
+        [KeyboardButton("⭐️ Stars va Premium"), KeyboardButton("🎮 PUBG UC")],
         [KeyboardButton("💰 Balans"), KeyboardButton("💳 Balansni to‘ldirish")],
         [KeyboardButton("🎁 Referal"), KeyboardButton("📦 Buyurtmalarim")],
         [KeyboardButton("📘 Qo‘llanma"), KeyboardButton("⚙️ Sozlamalar / Yordam")],
@@ -557,9 +588,7 @@ def admin_menu_kb() -> InlineKeyboardMarkup:
             InlineKeyboardButton("📢 Broadcast xabar", callback_data="adm:broadcast"),
             InlineKeyboardButton("📊 Statistika", callback_data="adm:stats"),
         ],
-        [
-            InlineKeyboardButton("💼 Sayt balanslari", callback_data="adm:balances"),
-        ],
+        [InlineKeyboardButton("💼 Sayt balanslari", callback_data="adm:balances")],
         [
             InlineKeyboardButton(
                 f"{'✅ ' if prov == 'vaksms' else ''}Vak-SMS",
@@ -592,11 +621,7 @@ def design_menu_kb() -> InlineKeyboardMarkup:
 
 def topup_kb() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup([
-        [
-            InlineKeyboardButton(
-                "💳 Checkout.uz orqali to‘ldirish", callback_data="pay:start"
-            )
-        ],
+        [InlineKeyboardButton("💳 Checkout.uz orqali to‘ldirish", callback_data="pay:start")],
         [InlineKeyboardButton("⬅️ Yopish", callback_data="close_menu")],
     ])
 
@@ -640,15 +665,49 @@ def sms_countries_kb(srv: str) -> InlineKeyboardMarkup:
 def sms_active_kb(activation_id: str) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup([
         [
-            InlineKeyboardButton(
-                "🔄 SMS kodni tekshirish", callback_data=f"sms_chk:{activation_id}"
-            ),
-            InlineKeyboardButton(
-                "❌ Bekor qilish", callback_data=f"sms_cancel:{activation_id}"
-            ),
+            InlineKeyboardButton("🔄 SMS kodni tekshirish", callback_data=f"sms_chk:{activation_id}"),
+            InlineKeyboardButton("❌ Bekor qilish", callback_data=f"sms_cancel:{activation_id}"),
         ],
         [InlineKeyboardButton("⬅️ Yopish", callback_data="close_menu")],
     ])
+
+
+def pubg_packs_kb() -> InlineKeyboardMarkup:
+    rows = [
+        [
+            InlineKeyboardButton(
+                f"{name} — {price:,} so‘m",
+                callback_data=f"pubg_buy:{key}",
+            )
+        ]
+        for key, (name, price) in PUBG_UC_PACKS.items()
+    ]
+    rows.append([InlineKeyboardButton("⬅️ Yopish", callback_data="close_menu")])
+    return InlineKeyboardMarkup(rows)
+
+
+def sp_main_kb() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup([
+        [InlineKeyboardButton("🎁 Gift olish", callback_data="sp_cat:gift")],
+        [InlineKeyboardButton("🌟 Stars olish", callback_data="sp_cat:stars")],
+        [InlineKeyboardButton("⭐️ Premium olish", callback_data="sp_cat:premium")],
+        [InlineKeyboardButton("⬅️ Yopish", callback_data="close_menu")],
+    ])
+
+
+def sp_items_kb(cat: str) -> InlineKeyboardMarkup:
+    rows = []
+    for item in STARS_PREMIUM_CATALOG.get(cat, []):
+        price = rub_to_uzs_final(item["rub"])
+        suffix = "/1k" if item["unit"] == "1k" else ""
+        rows.append([
+            InlineKeyboardButton(
+                f"{item['name']} — {price:,} so‘m{suffix}",
+                callback_data=f"sp_buy:{cat}:{item['id']}",
+            )
+        ])
+    rows.append([InlineKeyboardButton("⬅️ Orqaga", callback_data="sp_back")])
+    return InlineKeyboardMarkup(rows)
 
 
 def guide_kb() -> InlineKeyboardMarkup:
@@ -746,7 +805,6 @@ async def checkout_create_invoice(
                     CHECKOUT_API_URL, json=payload, headers=headers, timeout=25
                 ) as resp:
                     text = (await resp.text()).strip()
-                    logger.info("Checkout status=%s body=%s", resp.status, text[:400])
                     if not text:
                         return None, None, f"HTTP {resp.status} (bo‘sh javob)", {}
                     try:
@@ -755,16 +813,8 @@ async def checkout_create_invoice(
                         return None, None, f"HTTP {resp.status}: JSON emas ({text[:120]})", {}
 
                     if isinstance(data, dict):
-                        data_obj = (
-                            data.get("data")
-                            if isinstance(data.get("data"), dict)
-                            else {}
-                        )
-                        payment = (
-                            data.get("payment")
-                            if isinstance(data.get("payment"), dict)
-                            else {}
-                        )
+                        data_obj = data.get("data") if isinstance(data.get("data"), dict) else {}
+                        payment = data.get("payment") if isinstance(data.get("payment"), dict) else {}
 
                         inv_id = str(
                             payment.get("_id")
@@ -836,7 +886,6 @@ async def checkout_check_status(invoice_id: str) -> tuple[bool, int, str]:
                 CHECKOUT_STATUS_URL, json=payload, headers=headers, timeout=20
             ) as resp:
                 text = (await resp.text()).strip()
-                logger.info("Checkout status_payment=%s body=%s", resp.status, text[:400])
                 data = json.loads(text) if text else {}
     except Exception as exc:
         return False, 0, str(exc)
@@ -904,7 +953,6 @@ async def vak_get(endpoint: str, params: dict) -> dict:
         async with aiohttp.ClientSession() as session:
             async with session.get(url, params=query, timeout=25) as resp:
                 text = await resp.text()
-                logger.info("VakSMS %s status=%s body=%s", endpoint, resp.status, text[:300])
                 parsed = await resp.json(content_type=None)
                 return parsed if isinstance(parsed, dict) else {"raw": text}
     except Exception as exc:
@@ -954,10 +1002,7 @@ async def hero_request(params: dict) -> str:
         async with aiohttp.ClientSession() as session:
             async with session.get(HEROSMS_API_URL, params=query, timeout=25) as resp:
                 text = (await resp.text()).strip()
-                logger.info("HeroSMS %s status=%s body=%s", params.get("action"), resp.status, text[:200])
-                if not text:
-                    return f"ERROR:HTTP_{resp.status}_EMPTY"
-                return text
+                return text or f"ERROR:HTTP_{resp.status}_EMPTY"
     except Exception as exc:
         logger.exception("HeroSMS xatosi")
         return f"ERROR:{type(exc).__name__}:{exc}"
@@ -995,10 +1040,7 @@ async def smstc_request(params: dict) -> str:
         async with aiohttp.ClientSession() as session:
             async with session.get(SMSTC_API_URL, params=query, timeout=25) as resp:
                 text = (await resp.text()).strip()
-                logger.info("SMSTC %s status=%s body=%s", params.get("action"), resp.status, text[:200])
-                if not text:
-                    return f"ERROR:HTTP_{resp.status}_EMPTY"
-                return text
+                return text or f"ERROR:HTTP_{resp.status}_EMPTY"
     except Exception as exc:
         logger.exception("SMSTC xatosi")
         return f"ERROR:{type(exc).__name__}:{exc}"
@@ -1057,7 +1099,6 @@ async def dispatch_cancel(activation_id: str) -> None:
 async def fetch_provider_balances() -> list[str]:
     lines: list[str] = []
 
-    # TopSMM
     if SMM_API_KEY:
         try:
             async with aiohttp.ClientSession() as session:
@@ -1074,7 +1115,6 @@ async def fetch_provider_balances() -> list[str]:
     else:
         lines.append("• TopSMM: <i>kalit yo‘q</i>")
 
-    # Vak-SMS
     if VAKSMS_API_KEY:
         res = await vak_get("getBalance", {})
         if "balance" in res:
@@ -1084,7 +1124,6 @@ async def fetch_provider_balances() -> list[str]:
     else:
         lines.append("• Vak-SMS: <i>kalit yo‘q</i>")
 
-    # HeroSMS
     if HEROSMS_API_KEY:
         res = await hero_request({"action": "getBalance"})
         if res.startswith("ACCESS_BALANCE:"):
@@ -1094,7 +1133,6 @@ async def fetch_provider_balances() -> list[str]:
     else:
         lines.append("• HeroSMS: <i>kalit yo‘q</i>")
 
-    # SMS.TC
     if SMSTC_API_KEY:
         res = await smstc_request({"action": "getBalance"})
         if res.startswith("ACCESS_BALANCE:"):
@@ -1146,8 +1184,6 @@ def calc_rate_1k(svc: dict) -> float | None:
 async def smm_create_order(service_id: str, link: str, quantity: int) -> dict:
     if not SMM_API_KEY:
         return {"error": "SMM_API_KEY sozlanmagan"}
-    if str(service_id).startswith(("tg_", "yt_", "ig_")):
-        return {"error": "Bu xizmat uchun TopSMM service ID sozlanmagan"}
     payload = {
         "key": SMM_API_KEY,
         "action": "add",
@@ -1257,8 +1293,7 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
         parts = msg.split()
         if len(parts) != 2 or not parts[0].isdigit() or not parts[1].lstrip("-").isdigit():
             await update.message.reply_text(
-                "⚠️ Format: <code>user_id summa</code> (masalan: <code>8826469440 50000</code>)",
-                parse_mode="HTML",
+                "⚠️ Format: <code>user_id summa</code>", parse_mode="HTML"
             )
             return
         uid, amt = int(parts[0]), int(parts[1])
@@ -1298,20 +1333,10 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
             return
         amount = int(msg)
         context.user_data.pop("pay_step", None)
-        try:
-            inv_id, pay_url, info, pay_via = await checkout_create_invoice(user.id, amount)
-        except Exception as exc:
-            logger.exception("checkout_create_invoice xatosi")
-            await update.message.reply_text(
-                f"⚠️ Hisob yaratishda xato: <code>{exc}</code>",
-                parse_mode="HTML",
-            )
-            return
-
+        inv_id, pay_url, info, pay_via = await checkout_create_invoice(user.id, amount)
         if not inv_id and info != "WEBHOOK_ONLY":
             await update.message.reply_text(
-                f"⚠️ Checkout.uz hisob yaratmadi: <code>{info}</code>",
-                parse_mode="HTML",
+                f"⚠️ Checkout.uz hisob yaratmadi: <code>{info}</code>", parse_mode="HTML"
             )
             return
         with db:
@@ -1319,11 +1344,9 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
                 "INSERT OR IGNORE INTO payments (invoice_id, user_id, amount, status, created_at) VALUES (?, ?, ?, 'PENDING', ?)",
                 (inv_id, user.id, amount, int(time.time())),
             )
-
         kb_rows = []
         if pay_url:
             kb_rows.append([InlineKeyboardButton("🌐 Umumiy to‘lov sahifasi", url=pay_url)])
-
         method_row = []
         if pay_via.get("click"):
             method_row.append(InlineKeyboardButton("Click", url=pay_via["click"]))
@@ -1331,85 +1354,97 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
             method_row.append(InlineKeyboardButton("Payme", url=pay_via["payme"]))
         if method_row:
             kb_rows.append(method_row)
-
         method_row_2 = []
         if pay_via.get("paynet"):
             method_row_2.append(InlineKeyboardButton("Paynet", url=pay_via["paynet"]))
         if pay_via.get("via_card"):
-            method_row_2.append(
-                InlineKeyboardButton("Humo / Uzcard", url=pay_via["via_card"])
-            )
+            method_row_2.append(InlineKeyboardButton("Humo / Uzcard", url=pay_via["via_card"]))
         if method_row_2:
             kb_rows.append(method_row_2)
-
         if inv_id and CHECKOUT_API_KEY:
-            kb_rows.append([
-                InlineKeyboardButton(
-                    "🔄 To‘lovni tekshirish", callback_data=f"pay_chk:{inv_id}"
-                )
-            ])
+            kb_rows.append([InlineKeyboardButton("🔄 To‘lovni tekshirish", callback_data=f"pay_chk:{inv_id}")])
         kb_rows.append([InlineKeyboardButton("⬅️ Yopish", callback_data="close_menu")])
-
-        extra = (
-            "\n<i>Kassada to‘g‘ridan-to‘g‘ri havola berilmagan; to‘lovdan so‘ng «To‘lovni tekshirish»ni bosing.</i>"
-            if not pay_url and not pay_via
-            else ""
-        )
-        shop_line = f"\n• Kassa ID: <code>#{CHECKOUT_SHOP_ID}</code>" if CHECKOUT_SHOP_ID else ""
         await update.message.reply_text(
-            f"💳 <b>Hisob yaratildi (kutilmoqda)</b>{shop_line}\n"
-            f"• ID: <code>{inv_id}</code>\n"
-            f"• Summa: <b>{amount:,} so‘m</b>\n"
-            f"To‘lov tasdiqlangach balans qo‘shiladi.{extra}",
+            f"💳 <b>Hisob yaratildi</b>\n• ID: <code>{inv_id}</code>\n• Summa: <b>{amount:,} so‘m</b>",
             parse_mode="HTML",
             reply_markup=InlineKeyboardMarkup(kb_rows),
         )
         return
 
-    if context.user_data.get("smm_step") == "link":
-        if not (
-            msg.startswith("http://")
-            or msg.startswith("https://")
-            or msg.startswith("@")
-        ):
+    if context.user_data.get("pubg_step") == "player_id":
+        player_id = msg.strip()
+        pack_key = context.user_data.pop("pubg_pack", "")
+        context.user_data.pop("pubg_step", None)
+        if not player_id.isdigit() or len(player_id) < 6:
+            await update.message.reply_text("⚠️ To‘g‘ri PUBG Player ID yuboring (kamida 6 ta raqam).")
+            return
+        pack_info = PUBG_UC_PACKS.get(pack_key)
+        if not pack_info:
+            await update.message.reply_text("⚠️ Paket topilmadi.")
+            return
+        pack_name, price = pack_info
+        bal = get_balance(user.id)
+        if bal < price:
             await update.message.reply_text(
-                "⚠️ To‘g‘ri havola yoki <code>@username</code> yuboring.",
+                f"❌ Balans yetarli emas!\n💵 Kerak: <b>{price:,} so‘m</b> | 💰 Sizda: <b>{bal:,} so‘m</b>",
                 parse_mode="HTML",
             )
             return
-        context.user_data["smm_link"] = msg
-        context.user_data["smm_step"] = "qty"
-        rate_1k = context.user_data.get("smm_rate_1k")
-        rate_text = (
-            f"<b>{rate_1k:,.2f} / 1000</b>" if rate_1k is not None else "TopSMM saytidan"
-        )
+        set_balance(user.id, bal - price)
+        ensure_admin_balance(user.id)
+        with db:
+            cur = db.execute(
+                "INSERT INTO pubg_orders (user_id, pack_key, pack_name, player_id, price, status, created_at) VALUES (?, ?, ?, ?, ?, 'PENDING', ?)",
+                (user.id, pack_key, pack_name, player_id, price, int(time.time())),
+            )
+            order_id = cur.lastrowid
         await update.message.reply_text(
-            f"🔢 Miqdorni kiriting (masalan: <code>100</code>, <code>500</code>, <code>1000</code>)\n💵 Narx: {rate_text}",
+            f"✅ <b>PUBG UC buyurtma #{order_id} qabul qilindi!</b>\n• Paket: <b>{pack_name}</b>\n• ID: <code>{player_id}</code>",
             parse_mode="HTML",
         )
+        if ADMIN_ID:
+            try:
+                await context.bot.send_message(
+                    ADMIN_ID,
+                    f"🎮 <b>PUBG UC #{order_id}</b>\n• User: <code>{user.id}</code>\n• Paket: <b>{pack_name}</b> ({price:,} so‘m)\n• Player ID: <code>{player_id}</code>",
+                    parse_mode="HTML",
+                    reply_markup=InlineKeyboardMarkup([
+                        [
+                            InlineKeyboardButton("✅ Tushirildi", callback_data=f"pubg_done:{order_id}"),
+                            InlineKeyboardButton("❌ Bekor qilish", callback_data=f"pubg_cancel:{order_id}"),
+                        ]
+                    ]),
+                )
+            except Exception:
+                pass
         return
 
-    if context.user_data.get("smm_step") == "qty":
-        if not msg.isdigit() or int(msg) < 10:
-            await update.message.reply_text(
-                "⚠️ Miqdor kamida <code>10</code> bo‘lgan butun son bo‘lsin.",
-                parse_mode="HTML",
-            )
+    if context.user_data.get("sp_step") == "link":
+        if not (msg.startswith("http://") or msg.startswith("https://") or msg.startswith("@")):
+            await update.message.reply_text("⚠️ To‘g‘ri havola yoki <code>@username</code> yuboring.", parse_mode="HTML")
+            return
+        context.user_data["sp_link"] = msg
+        unit = context.user_data.get("sp_unit", "each")
+        if unit == "each":
+            context.user_data["sp_step"] = "qty_each"
+            await update.message.reply_text("🔢 Nechta kerak? (masalan: <code>1</code>, <code>2</code>, <code>5</code>)", parse_mode="HTML")
+        else:
+            context.user_data["sp_step"] = "qty_1k"
+            await update.message.reply_text("🔢 Nechta yulduz kerak? (masalan: <code>50</code>, <code>100</code>, <code>500</code>)", parse_mode="HTML")
+        return
+
+    if context.user_data.get("sp_step") in ("qty_each", "qty_1k"):
+        if not msg.isdigit() or int(msg) < 1:
+            await update.message.reply_text("⚠️ Musbat butun son kiriting.")
             return
         qty = int(msg)
-        svc_id = str(context.user_data.get("smm_svc_id", ""))
-        svc_name = str(context.user_data.get("smm_svc_name", "TopSMM xizmati"))
-        rate_1k = context.user_data.get("smm_rate_1k")
-        link = context.user_data.get("smm_link", "")
-        context.user_data.pop("smm_step", None)
+        step = context.user_data.pop("sp_step", "")
+        svc_id = str(context.user_data.get("sp_svc_id", ""))
+        svc_name = str(context.user_data.get("sp_svc_name", ""))
+        base_price = int(context.user_data.get("sp_price", 0))
+        link = str(context.user_data.get("sp_link", ""))
 
-        if rate_1k is None:
-            await update.message.reply_text(
-                "⚠️ Xizmat narxi TopSMM’dan olinmadi. Qaytadan tanlang."
-            )
-            return
-
-        cost = max(1, int(round((qty * float(rate_1k)) / 1000.0)))
+        cost = base_price * qty if step == "qty_each" else max(1, math.ceil((base_price * qty) / 1000.0))
         bal = get_balance(user.id)
         if bal < cost:
             await update.message.reply_text(
@@ -1417,24 +1452,62 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
                 parse_mode="HTML",
             )
             return
-
         res = await smm_create_order(svc_id, link, qty)
         if "error" in res:
+            await update.message.reply_text(f"⚠️ TopSMM xatosi: <code>{res['error']}</code>", parse_mode="HTML")
+            return
+        set_balance(user.id, bal - cost)
+        ensure_admin_balance(user.id)
+        order_id = res.get("order", "N/A")
+        orders.setdefault(user.id, []).append(f"#{order_id} | {svc_name} | {qty} | -{cost:,}")
+        await update.message.reply_text(
+            f"✅ <b>Buyurtma yuborildi!</b>\n🆔 ID: <code>{order_id}</code>\n💵 Yechildi: <b>{cost:,} so‘m</b>\n💰 Qolgan balans: <b>{get_balance(user.id):,} so‘m</b>",
+            parse_mode="HTML",
+        )
+        return
+
+    if context.user_data.get("smm_step") == "link":
+        if not (msg.startswith("http://") or msg.startswith("https://") or msg.startswith("@")):
+            await update.message.reply_text("⚠️ To‘g‘ri havola yoki <code>@username</code> yuboring.", parse_mode="HTML")
+            return
+        context.user_data["smm_link"] = msg
+        context.user_data["smm_step"] = "qty"
+        rate_1k = context.user_data.get("smm_rate_1k")
+        rate_text = f"<b>{rate_1k:,.0f} / 1000</b>" if rate_1k is not None else "TopSMM"
+        await update.message.reply_text(f"🔢 Miqdorni kiriting (masalan: <code>100</code>, <code>1000</code>)\n💵 Narx: {rate_text}", parse_mode="HTML")
+        return
+
+    if context.user_data.get("smm_step") == "qty":
+        if not msg.isdigit() or int(msg) < 10:
+            await update.message.reply_text("⚠️ Miqdor kamida <code>10</code> bo‘lsin.", parse_mode="HTML")
+            return
+        qty = int(msg)
+        svc_id = str(context.user_data.get("smm_svc_id", ""))
+        svc_name = str(context.user_data.get("smm_svc_name", "TopSMM xizmati"))
+        rate_1k = context.user_data.get("smm_rate_1k")
+        link = context.user_data.get("smm_link", "")
+        context.user_data.pop("smm_step", None)
+        if rate_1k is None:
+            await update.message.reply_text("⚠️ Xizmat narxi topilmadi.")
+            return
+        cost = max(1, math.ceil((qty * float(rate_1k)) / 1000.0))
+        bal = get_balance(user.id)
+        if bal < cost:
             await update.message.reply_text(
-                f"⚠️ TopSMM xatosi: <code>{res['error']}</code>", parse_mode="HTML"
+                f"❌ Balans yetarli emas!\n💵 Kerak: <b>{cost:,} so‘m</b> | 💰 Sizda: <b>{bal:,} so‘m</b>",
+                parse_mode="HTML",
             )
             return
-
-        new_bal = bal - cost
-        set_balance(user.id, new_bal)
+        res = await smm_create_order(svc_id, link, qty)
+        if "error" in res:
+            await update.message.reply_text(f"⚠️ TopSMM xatosi: <code>{res['error']}</code>", parse_mode="HTML")
+            return
+        set_balance(user.id, bal - cost)
         ensure_admin_balance(user.id)
-        final_bal = get_balance(user.id)
         order_id = res.get("order", "N/A")
-        orders.setdefault(user.id, []).append(
-            f"#{order_id} | {svc_name[:28]} | {qty} | -{cost:,}"
-        )
+        orders.setdefault(user.id, []).append(f"#{order_id} | {svc_name[:28]} | {qty} | -{cost:,}")
         await update.message.reply_text(
-            f"✅ <b>Buyurtma yuborildi!</b>\n🆔 ID: <code>{order_id}</code>\n💵 Yechildi: <b>{cost:,} so‘m</b>\n💰 Qolgan balans: <b>{final_bal:,} so‘m</b>",
+            f"✅ <b>Buyurtma yuborildi!</b>\n🆔 ID: <code>{order_id}</code>\n💵 Yechildi: <b>{cost:,} so‘m</b>\n💰 Qolgan balans: <b>{get_balance(user.id):,} so‘m</b>",
             parse_mode="HTML",
         )
         return
@@ -1452,14 +1525,10 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
         if not is_admin(user.id):
             return
         total = db.execute("SELECT COUNT(*) FROM users").fetchone()[0]
-        rows = db.execute(
-            "SELECT user_id, username, first_name FROM users ORDER BY last_seen DESC LIMIT 10"
-        ).fetchall()
+        rows = db.execute("SELECT user_id, username, first_name FROM users ORDER BY last_seen DESC LIMIT 10").fetchall()
         lines = [f"👥 <b>Jami foydalanuvchilar:</b> {total}"]
         for uid, uname, fname in rows:
-            bal = get_balance(int(uid))
-            label = uname or fname or "User"
-            lines.append(f"• <code>{uid}</code> ({label}) — <b>{bal:,} so‘m</b>")
+            lines.append(f"• <code>{uid}</code> ({uname or fname or 'User'}) — <b>{get_balance(int(uid)):,} so‘m</b>")
         await update.message.reply_text("\n".join(lines), parse_mode="HTML")
     elif msg == "🎨 Dizayn":
         if not is_admin(user.id):
@@ -1472,27 +1541,18 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
             reply_markup=design_menu_kb(),
         )
     elif msg == "🔥 Nakrutka (SMM)":
-        await update.message.reply_text(
-            "🔥 <b>Nakrutka (SMM)</b>\nPlatformani tanlang:",
-            parse_mode="HTML",
-            reply_markup=smm_platforms_kb(),
-        )
+        await update.message.reply_text("🔥 <b>Nakrutka (SMM)</b>\nPlatformani tanlang:", parse_mode="HTML", reply_markup=smm_platforms_kb())
     elif msg == "📱 Virtual nomer":
-        await update.message.reply_text(
-            "📱 <b>Virtual nomer</b>\nServisni tanlang (Telegram, WhatsApp, Google):",
-            parse_mode="HTML",
-            reply_markup=sms_services_kb(),
-        )
+        await update.message.reply_text("📱 <b>Virtual nomer</b>\nServisni tanlang:", parse_mode="HTML", reply_markup=sms_services_kb())
+    elif msg == "⭐️ Stars va Premium":
+        await update.message.reply_text("⭐️ <b>Stars va Premium</b>\nKerakli bo‘limni tanlang:", parse_mode="HTML", reply_markup=sp_main_kb())
+    elif msg == "🎮 PUBG UC":
+        await update.message.reply_text("🎮 <b>PUBG Mobile UC</b>\nPaketni tanlang:", parse_mode="HTML", reply_markup=pubg_packs_kb())
     elif msg == "💰 Balans":
-        bal = get_balance(user.id)
-        await update.message.reply_text(
-            f"💰 Joriy balans: <b>{bal:,} so‘m</b>",
-            parse_mode="HTML",
-        )
+        await update.message.reply_text(f"💰 Joriy balans: <b>{get_balance(user.id):,} so‘m</b>", parse_mode="HTML")
     elif msg == "💳 Balansni to‘ldirish":
         await update.message.reply_text(
-            "💳 <b>Balansni to‘ldirish</b>\n"
-            f"To‘ldirish uchun Checkout.uz tugmasini bosing yoki {ADMIN_USERNAME} ga murojaat qiling.",
+            f"💳 <b>Balansni to‘ldirish</b>\nCheckout.uz orqali to‘ldiring yoki {ADMIN_USERNAME} ga yozing.",
             parse_mode="HTML",
             reply_markup=topup_kb(),
         )
@@ -1501,11 +1561,7 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
         ref_link = f"https://t.me/{bot_username}?start=ref_{user.id}"
         invited, earned = get_referral_stats(user.id)
         await update.message.reply_text(
-            "🎁 <b>Referal dasturi</b>\n"
-            f"• Taklif qilinganlar: <b>{invited}</b> ta\n"
-            f"• Bonus: <b>{REF_BONUS_UZS:,} so‘m</b> (obuna tasdiqlangach)\n"
-            f"• Topilgan bonus: <b>{earned:,} so‘m</b>\n\n"
-            f"🔗 Sizning havolangiz:\n<code>{ref_link}</code>",
+            f"🎁 <b>Referal dasturi</b>\n• Taklif qilinganlar: <b>{invited}</b> ta\n• Bonus: <b>{REF_BONUS_UZS:,} so‘m</b>\n• Topilgan: <b>{earned:,} so‘m</b>\n\n<code>{ref_link}</code>",
             parse_mode="HTML",
         )
     elif msg == "📦 Buyurtmalarim":
@@ -1513,22 +1569,14 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
             "SELECT service, phone, charged_cost, status, code FROM sms_orders WHERE user_id = ? ORDER BY id DESC LIMIT 5",
             (user.id,),
         ).fetchall()
-        lines = []
-        for s, p, cost, st, c in sms_rows:
-            code_part = f" | kod: <code>{c}</code>" if c else ""
-            lines.append(f"• 📱 {s.upper()} <code>{p}</code> ({cost:,} so‘m, {st}){code_part}")
+        lines = [f"• 📱 {s.upper()} <code>{p}</code> ({cost:,} so‘m, {st})" for s, p, cost, st, _ in sms_rows]
         for x in orders.get(user.id, [])[-5:]:
             lines.append(f"• {x}")
-        text = "📦 Hozircha bo‘sh." if not lines else "📦 <b>Buyurtmalar:</b>\n" + "\n".join(lines)
-        await update.message.reply_text(text, parse_mode="HTML")
+        await update.message.reply_text("📦 Hozircha bo‘sh." if not lines else "📦 <b>Buyurtmalar:</b>\n" + "\n".join(lines), parse_mode="HTML")
     elif msg == "📘 Qo‘llanma":
-        await update.message.reply_text(
-            "📘 <b>Qo‘llanma markazi</b>", parse_mode="HTML", reply_markup=guide_kb()
-        )
+        await update.message.reply_text("📘 <b>Qo‘llanma markazi</b>", parse_mode="HTML", reply_markup=guide_kb())
     elif msg == "⚙️ Sozlamalar / Yordam":
-        await update.message.reply_text(
-            f"⚙️ Til: O‘zbekcha\n👨‍💻 Admin: {ADMIN_USERNAME}"
-        )
+        await update.message.reply_text(f"⚙️ Til: O‘zbekcha\n👨‍💻 Admin: {ADMIN_USERNAME}")
 
 
 async def handle_callbacks(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -1541,21 +1589,17 @@ async def handle_callbacks(update: Update, context: ContextTypes.DEFAULT_TYPE) -
         if await is_subscribed(context.bot, user_id):
             track_user(user)
             await claim_referral_bonus_if_eligible(context.bot, user_id)
-            await query.answer("✅ Obuna tasdiqlandi!", show_alert=False)
+            await query.answer("✅ Obuna tasdiqlandi!")
             try:
                 await query.message.delete()
             except Exception:
                 pass
             await send_welcome(query.message, user)
         else:
-            await query.answer(
-                f"❗️ Hali {REQUIRED_CHAT} guruhiga a’zo bo‘lmadingiz!",
-                show_alert=True,
-            )
+            await query.answer(f"❗️ Hali {REQUIRED_CHAT} guruhiga a’zo bo‘lmadingiz!", show_alert=True)
         return
 
     await query.answer()
-
     if not await is_subscribed(context.bot, user_id):
         await send_sub_prompt(update)
         return
@@ -1568,32 +1612,25 @@ async def handle_callbacks(update: Update, context: ContextTypes.DEFAULT_TYPE) -
             return
         if data == "adm:addbal":
             context.user_data["admin_step"] = "addbal"
-            await query.edit_message_text(
-                "➕ <code>user_id summa</code> ko‘rinishida yuboring:", parse_mode="HTML"
-            )
+            await query.edit_message_text("➕ <code>user_id summa</code> yuboring:", parse_mode="HTML")
         elif data == "adm:reset1m":
             set_balance(user_id, ADMIN_FLOOR_BALANCE)
-            await query.edit_message_text(
-                f"♻️ Admin balansi <b>{ADMIN_FLOOR_BALANCE:,} so‘m</b> ga tiklandi.",
-                parse_mode="HTML",
-            )
+            await query.edit_message_text(f"♻️ Admin balansi <b>{ADMIN_FLOOR_BALANCE:,} so‘m</b> ga tiklandi.", parse_mode="HTML")
         elif data == "adm:broadcast":
             context.user_data["admin_step"] = "broadcast"
-            await query.edit_message_text(
-                "📢 Barcha foydalanuvchilarga yuboriladigan xabarni kiriting:", parse_mode="HTML"
-            )
+            await query.edit_message_text("📢 Xabar matnini yuboring:", parse_mode="HTML")
         elif data == "adm:stats":
             users_cnt = db.execute("SELECT COUNT(*) FROM users").fetchone()[0]
             paid_cnt = db.execute("SELECT COUNT(*) FROM payments WHERE status = 'PAID'").fetchone()[0]
             sms_cnt = db.execute("SELECT COUNT(*) FROM sms_orders").fetchone()[0]
             await query.edit_message_text(
-                f"📊 <b>Statistika</b>\n• Foydalanuvchilar: <b>{users_cnt}</b>\n• To‘lovlar: <b>{paid_cnt}</b>\n• SMS buyurtmalar: <b>{sms_cnt}</b>",
+                f"📊 <b>Statistika</b>\n• Foydalanuvchilar: <b>{users_cnt}</b>\n• To‘lovlar: <b>{paid_cnt}</b>\n• SMS: <b>{sms_cnt}</b>",
                 parse_mode="HTML",
             )
         elif data == "adm:balances":
             bal_lines = await fetch_provider_balances()
             await query.edit_message_text(
-                "💼 <b>Saytlardagi balanslar (faqat Admin)</b>\n" + "\n".join(bal_lines),
+                "💼 <b>Sayt balanslari</b>\n" + "\n".join(bal_lines),
                 parse_mode="HTML",
                 reply_markup=admin_menu_kb(),
             )
@@ -1602,127 +1639,118 @@ async def handle_callbacks(update: Update, context: ContextTypes.DEFAULT_TYPE) -
             if new_prov in ("vaksms", "herosms", "smstc"):
                 set_setting("sms_provider", new_prov)
                 await query.edit_message_text(
-                    f"✅ SMS server almashtirildi: <b>{new_prov.upper()}</b>",
+                    f"✅ SMS server: <b>{new_prov.upper()}</b>",
                     parse_mode="HTML",
                     reply_markup=admin_menu_kb(),
                 )
         elif data == "des:banner":
             context.user_data["admin_step"] = "banner"
-            await query.edit_message_text(
-                "✏️ Yangi banner matnini yuboring (HTML qo‘llab-quvvatlanadi):",
-                parse_mode="HTML",
-            )
+            await query.edit_message_text("✏️ Yangi banner matnini yuboring:", parse_mode="HTML")
         elif data.startswith("des:emoji:"):
             em = data.split(":", 2)[2]
             set_setting("theme_emoji", em)
             await query.edit_message_text(f"✅ Emoji <b>{em}</b> ga o‘zgartirildi.", parse_mode="HTML")
     elif data == "pay:start":
-        if not (CHECKOUT_API_KEY or CHECKOUT_SHOP_ID or CHECKOUT_PAY_URL):
-            await query.edit_message_text(
-                f"⚠️ Checkout.uz hali sozlanmagan. Balans uchun {ADMIN_USERNAME} ga murojaat qiling.",
-                parse_mode="HTML",
-            )
-            return
         context.user_data["pay_step"] = "amount"
-        await query.edit_message_text(
-            f"💳 To‘ldirmoqchi bo‘lgan summani kiriting (kamida <b>{CHECKOUT_MIN_AMOUNT:,} so‘m</b>):",
-            parse_mode="HTML",
-        )
+        await query.edit_message_text(f"💳 Summani kiriting (kamida <b>{CHECKOUT_MIN_AMOUNT:,} so‘m</b>):", parse_mode="HTML")
     elif data.startswith("pay_chk:"):
         inv_id = data.split(":", 1)[1]
-        row = db.execute(
-            "SELECT user_id, amount, status FROM payments WHERE invoice_id = ? AND user_id = ?",
-            (inv_id, user_id),
-        ).fetchone()
+        row = db.execute("SELECT user_id, amount, status FROM payments WHERE invoice_id = ? AND user_id = ?", (inv_id, user_id)).fetchone()
         if not row:
             await query.edit_message_text("⚠️ Hisob topilmadi.")
             return
-        uid, amt, st = int(row[0]), int(row[1]), str(row[2])
-        if st == "PAID":
-            await query.edit_message_text(
-                f"✅ Bu hisob allaqachon tasdiqlangan (<b>{amt:,} so‘m</b>).",
-                parse_mode="HTML",
-            )
+        if row[2] == "PAID":
+            await query.edit_message_text(f"✅ Tasdiqlangan (<b>{int(row[1]):,} so‘m</b>).", parse_mode="HTML")
             return
         paid, api_amt, api_status = await checkout_check_status(inv_id)
         if paid:
             credited, _, _ = mark_payment_paid(inv_id, ext_id=inv_id)
-            if credited:
-                credit_amt = api_amt if api_amt > 0 else amt
-                await query.edit_message_text(
-                    f"✅ To‘lov tasdiqlandi! Balansga <b>{credit_amt:,} so‘m</b> qo‘shildi.",
-                    parse_mode="HTML",
-                )
-            else:
-                await query.edit_message_text(
-                    f"✅ Bu hisob allaqachon tasdiqlangan (<b>{amt:,} so‘m</b>).",
-                    parse_mode="HTML",
-                )
+            amt = api_amt if api_amt > 0 else int(row[1])
+            await query.edit_message_text(f"✅ To‘lov tasdiqlandi! +<b>{amt:,} so‘m</b>", parse_mode="HTML") if credited else await query.edit_message_text("✅ Tasdiqlangan.")
         else:
-            await query.edit_message_text(
-                f"⏳ Holat: <code>{api_status}</code>. To‘lovdan so‘ng yana bosing.",
-                parse_mode="HTML",
-                reply_markup=InlineKeyboardMarkup([
-                    [InlineKeyboardButton("🔄 To‘lovni tekshirish", callback_data=f"pay_chk:{inv_id}")],
-                    [InlineKeyboardButton("⬅️ Yopish", callback_data="close_menu")],
-                ]),
-            )
-    elif data == "sms_back":
+            await query.edit_message_text(f"⏳ Holat: <code>{api_status}</code>", parse_mode="HTML")
+    elif data == "pubg_buy:":
+        pass
+    elif data.startswith("pubg_buy:"):
+        pack_key = data.split(":", 1)[1]
+        pack_info = PUBG_UC_PACKS.get(pack_key)
+        if not pack_info:
+            await query.edit_message_text("⚠️ Paket topilmadi.")
+            return
+        context.user_data["pubg_pack"] = pack_key
+        context.user_data["pubg_step"] = "player_id"
+        await query.edit_message_text(f"🎮 <b>{pack_info[0]}</b> — <b>{pack_info[1]:,} so‘m</b>\nPlayer ID yuboring:", parse_mode="HTML")
+    elif data.startswith("pubg_done:") and is_admin(user_id):
+        oid = int(data.split(":", 1)[1])
+        row = db.execute("SELECT user_id, pack_name, player_id, status FROM pubg_orders WHERE id = ?", (oid,)).fetchone()
+        if row and row[3] == "PENDING":
+            with db:
+                db.execute("UPDATE pubg_orders SET status = 'DONE' WHERE id = ?", (oid,))
+            await query.edit_message_text(f"✅ PUBG #{oid} bajarildi.")
+            try:
+                await context.bot.send_message(row[0], f"✅ <b>PUBG UC #{oid} bajarildi!</b> ({row[1]}, ID: <code>{row[2]}</code>)", parse_mode="HTML")
+            except Exception:
+                pass
+    elif data.startswith("pubg_cancel:") and is_admin(user_id):
+        oid = int(data.split(":", 1)[1])
+        row = db.execute("SELECT user_id, price, status FROM pubg_orders WHERE id = ?", (oid,)).fetchone()
+        if row and row[2] == "PENDING":
+            set_balance(row[0], get_balance(row[0]) + int(row[1]))
+            with db:
+                db.execute("UPDATE pubg_orders SET status = 'CANCELLED' WHERE id = ?", (oid,))
+            await query.edit_message_text(f"❌ PUBG #{oid} bekor qilindi.")
+            try:
+                await context.bot.send_message(row[0], f"❌ <b>PUBG UC #{oid} bekor qilindi.</b> Balansga <b>{int(row[1]):,} so‘m</b> qaytarildi.", parse_mode="HTML")
+            except Exception:
+                pass
+    elif data == "sp_back":
+        await query.edit_message_text("⭐️ <b>Stars va Premium</b>\nKerakli bo‘limni tanlang:", parse_mode="HTML", reply_markup=sp_main_kb())
+    elif data.startswith("sp_cat:"):
+        cat = data.split(":", 1)[1]
+        titles = {"gift": "🎁 Gift olish", "stars": "🌟 Stars olish", "premium": "⭐️ Premium olish"}
+        await query.edit_message_text(f"<b>{titles.get(cat, 'Xizmatlar')}</b>\nTanlang:", parse_mode="HTML", reply_markup=sp_items_kb(cat))
+    elif data.startswith("sp_buy:"):
+        _, cat, sid = data.split(":", 2)
+        item = next((x for x in STARS_PREMIUM_CATALOG.get(cat, []) if x["id"] == sid), None)
+        if not item:
+            await query.edit_message_text("⚠️ Xizmat topilmadi.")
+            return
+        price = rub_to_uzs_final(item["rub"])
+        context.user_data["sp_svc_id"] = item["id"]
+        context.user_data["sp_svc_name"] = item["name"]
+        context.user_data["sp_unit"] = item["unit"]
+        context.user_data["sp_price"] = price
+        context.user_data["sp_step"] = "link"
+        unit_label = "1000 ta uchun" if item["unit"] == "1k" else "1 dona uchun"
         await query.edit_message_text(
-            "📱 <b>Virtual nomer</b>\nServisni tanlang (Telegram, WhatsApp, Google):",
+            f"{item['name']}\n💵 Narx: <b>{price:,} so‘m</b> ({unit_label})\n\n<code>@username</code> yoki havola yuboring:",
             parse_mode="HTML",
-            reply_markup=sms_services_kb(),
         )
+    elif data == "sms_back":
+        await query.edit_message_text("📱 <b>Virtual nomer</b>\nServisni tanlang:", parse_mode="HTML", reply_markup=sms_services_kb())
     elif data.startswith("sms_srv:"):
         srv = data.split(":", 1)[1]
-        await query.edit_message_text(
-            f"📱 <b>{srv.upper()}</b> uchun davlatni tanlang:",
-            parse_mode="HTML",
-            reply_markup=sms_countries_kb(srv),
-        )
+        await query.edit_message_text(f"📱 <b>{srv.upper()}</b> uchun davlatni tanlang:", parse_mode="HTML", reply_markup=sms_countries_kb(srv))
     elif data.startswith("sms_buy:"):
         _, srv, country = data.split(":", 2)
         act_id, phone, charged, info = await dispatch_get_number(srv, country)
-
         if not act_id or not phone:
-            hint = (
-                "Bu davlatda hozir bo‘sh nomer yo‘q, boshqa davlatni tanlang."
-                if info in ("noNumber", "NO_NUMBERS")
-                else f"Sabab: <code>{info}</code>"
-            )
-            await query.edit_message_text(
-                f"⚠️ Nomer olinmadi (<b>{srv.upper()}</b>).\n{hint}",
-                parse_mode="HTML",
-                reply_markup=sms_countries_kb(srv),
-            )
+            await query.edit_message_text(f"⚠️ Nomer olinmadi: <code>{info}</code>", parse_mode="HTML", reply_markup=sms_countries_kb(srv))
             return
-
         bal = get_balance(user_id)
         if bal < charged:
             await dispatch_cancel(act_id)
-            await query.edit_message_text(
-                f"❌ Balans yetarli emas, nomer bekor qilindi.\n💵 Kerak: <b>{charged:,} so‘m</b> | 💰 Sizda: <b>{bal:,} so‘m</b>",
-                parse_mode="HTML",
-            )
+            await query.edit_message_text(f"❌ Balans yetarli emas! Kerak: <b>{charged:,} so‘m</b>", parse_mode="HTML")
             return
-
         set_balance(user_id, bal - charged)
         ensure_admin_balance(user_id)
         with db:
             db.execute(
-                """
-                INSERT INTO sms_orders (
-                    user_id, service, country, activation_id, phone, charged_cost, status, created_at
-                ) VALUES (?, ?, ?, ?, ?, ?, 'WAIT', ?)
-                """,
+                "INSERT INTO sms_orders (user_id, service, country, activation_id, phone, charged_cost, status, created_at) VALUES (?, ?, ?, ?, ?, ?, 'WAIT', ?)",
                 (user_id, srv, country, act_id, phone, charged, int(time.time())),
             )
         await query.edit_message_text(
-            "✅ <b>Virtual nomer olindi!</b>\n"
-            f"• Servis: <b>{srv.upper()}</b>\n"
-            f"• Nomer: <code>{phone}</code>\n"
-            f"• Narx: <b>{charged:,} so‘m</b>\n"
-            f"• ID: <code>{act_id}</code>",
+            f"✅ <b>Nomer olindi!</b>\n• Nomer: <code>{phone}</code>\n• Narx: <b>{charged:,} so‘m</b>",
             parse_mode="HTML",
             reply_markup=sms_active_kb(act_id),
         )
@@ -1731,111 +1759,51 @@ async def handle_callbacks(update: Update, context: ContextTypes.DEFAULT_TYPE) -
         code = await dispatch_get_sms(act_id)
         if code:
             with db:
-                db.execute(
-                    "UPDATE sms_orders SET status = 'RECEIVED', code = ? WHERE activation_id = ? AND user_id = ?",
-                    (code, act_id, user_id),
-                )
-            await query.edit_message_text(
-                f"📩 <b>SMS kod keldi!</b>\n• ID: <code>{act_id}</code>\n• Kod: <code>{code}</code>",
-                parse_mode="HTML",
-            )
+                db.execute("UPDATE sms_orders SET status = 'RECEIVED', code = ? WHERE activation_id = ? AND user_id = ?", (code, act_id, user_id))
+            await query.edit_message_text(f"📩 Kod: <code>{code}</code>", parse_mode="HTML")
         else:
-            await query.edit_message_text(
-                "⏳ Kod hali kelmadi. Birozdan so‘ng qayta tekshiring.",
-                parse_mode="HTML",
-                reply_markup=sms_active_kb(act_id),
-            )
+            await query.edit_message_text("⏳ Kod hali kelmadi.", parse_mode="HTML", reply_markup=sms_active_kb(act_id))
     elif data.startswith("sms_cancel:"):
         act_id = data.split(":", 1)[1]
         await dispatch_cancel(act_id)
-        row = db.execute(
-            "SELECT charged_cost, status FROM sms_orders WHERE activation_id = ? AND user_id = ?",
-            (act_id, user_id),
-        ).fetchone()
+        row = db.execute("SELECT charged_cost, status FROM sms_orders WHERE activation_id = ? AND user_id = ?", (act_id, user_id)).fetchone()
         if row and row[1] == "WAIT":
-            refund = int(row[0] or 0)
-            if refund > 0:
-                set_balance(user_id, get_balance(user_id) + refund)
+            set_balance(user_id, get_balance(user_id) + int(row[0] or 0))
             with db:
-                db.execute(
-                    "UPDATE sms_orders SET status = 'CANCELLED' WHERE activation_id = ? AND user_id = ?",
-                    (act_id, user_id),
-                )
-        await query.edit_message_text(
-            f"❌ Nomer bekor qilindi (<code>{act_id}</code>).", parse_mode="HTML"
-        )
+                db.execute("UPDATE sms_orders SET status = 'CANCELLED' WHERE activation_id = ? AND user_id = ?", (act_id, user_id))
+        await query.edit_message_text("❌ Nomer bekor qilindi.")
     elif data.startswith("smm_plat:"):
         plat = data.split(":", 1)[1]
         await smm_get_services()
         items = select_balanced_services([], plat)
-        if not items:
-            await query.edit_message_text("⚠️ Xizmatlar topilmadi.")
-            return
         rows = []
         for svc in items:
             rate_1k = calc_rate_1k(svc)
             if rate_1k is None:
                 continue
-            sid = str(svc.get("service"))
-            tag = (
-                "📣" if plat == "telegram"
-                else ("🎬" if plat == "youtube"
-                else ("📸" if plat == "instagram"
-                else ("⭐️" if is_premium_service(svc) else "👤")))
-            )
-            name = str(svc.get("name", "Xizmat"))[:28]
-            rows.append([
-                InlineKeyboardButton(
-                    f"{tag} {name} ({rate_1k:,.2f}/1k)", callback_data=f"smm_svc:{sid}"
-                )
-            ])
-        if not rows:
-            await query.edit_message_text("⚠️ Narxi mavjud xizmat topilmadi.")
-            return
+            rows.append([InlineKeyboardButton(f"{svc['name']} ({rate_1k:,.0f}/1k)", callback_data=f"smm_svc:{svc['service']}")])
         rows.append([InlineKeyboardButton("⬅️ Yopish", callback_data="close_menu")])
-        await query.edit_message_text(
-            f"🔥 <b>{plat.upper()}</b> xizmatlari:",
-            parse_mode="HTML",
-            reply_markup=InlineKeyboardMarkup(rows),
-        )
+        await query.edit_message_text(f"🔥 <b>{plat.upper()}</b> xizmatlari:", parse_mode="HTML", reply_markup=InlineKeyboardMarkup(rows))
     elif data.startswith("smm_svc:"):
         sid = data.split(":", 1)[1]
-        svc = None
-        for preset_list in DEFAULT_SMM_PRESETS.values():
-            svc = next((s for s in preset_list if str(s.get("service")) == sid), None)
-            if svc:
-                break
-        if not svc:
-            svc = next((s for s in services_cache if str(s.get("service")) == sid), None)
-        svc = svc or {}
+        svc = next((s for lst in DEFAULT_SMM_PRESETS.values() for s in lst if str(s["service"]) == sid), None) or {}
         rate_1k = calc_rate_1k(svc)
         if rate_1k is None:
-            await query.edit_message_text("⚠️ Xizmat narxi topilmadi.")
+            await query.edit_message_text("⚠️ Narx topilmadi.")
             return
         context.user_data["smm_svc_id"] = sid
         context.user_data["smm_svc_name"] = str(svc.get("name", f"Service {sid}"))
         context.user_data["smm_rate_1k"] = rate_1k
         context.user_data["smm_step"] = "link"
-        await query.edit_message_text(
-            f"🔥 <b>{context.user_data['smm_svc_name']}</b>\n"
-            f"💵 Narx: <b>{rate_1k:,.2f} / 1000</b>\n"
-            "Havola (<code>https://...</code>) yoki <code>@username</code> yuboring:",
-            parse_mode="HTML",
-        )
+        await query.edit_message_text(f"🔥 <b>{context.user_data['smm_svc_name']}</b>\n💵 Narx: <b>{rate_1k:,.0f} / 1000</b>\nHavola yuboring:", parse_mode="HTML")
     elif data == "guide:smm":
-        await query.edit_message_text(
-            "📘 Platformani tanlang → kerakli xizmatni oling → havola va miqdor yuboring."
-        )
+        await query.edit_message_text("📘 Platforma → xizmat → havola va miqdor.")
     elif data == "guide:sms":
-        await query.edit_message_text(
-            "📘 Servisni tanlang → davlatni bosing → nomer oling → SMS kodni tekshiring."
-        )
+        await query.edit_message_text("📘 Servis → davlat → nomer → kodni tekshirish.")
 
 
 async def checkout_webhook(request: web.Request) -> web.Response:
     raw_body = await request.text()
-    logger.info("Checkout webhook headers=%s body=%s", dict(request.headers), raw_body[:600])
-
     if CHECKOUT_WEBHOOK_SECRET:
         provided = (
             request.headers.get("X-Webhook-Secret")
@@ -1844,87 +1812,25 @@ async def checkout_webhook(request: web.Request) -> web.Response:
         ).strip()
         if provided != CHECKOUT_WEBHOOK_SECRET:
             return web.json_response({"ok": False, "error": "unauthorized"}, status=401)
-
     try:
         payload = json.loads(raw_body) if raw_body.strip() else {}
     except Exception:
         return web.json_response({"ok": False, "error": "invalid json"}, status=400)
-
-    if not isinstance(payload, dict):
-        return web.json_response({"ok": False, "error": "invalid payload"}, status=400)
-
-    is_paid, _, status = _is_paid_payload(payload)
+    is_paid, _, status = _is_paid_payload(payload if isinstance(payload, dict) else {})
     if not is_paid:
         return web.json_response({"ok": True, "credited": False, "status": status})
-
     data_obj = payload.get("data") if isinstance(payload.get("data"), dict) else {}
     payment = payload.get("payment") if isinstance(payload.get("payment"), dict) else {}
-
     candidates = [
-        payment.get("_id"),
-        data_obj.get("id"),
-        payment.get("id"),
-        data_obj.get("uuid"),
-        data_obj.get("invoice_id"),
-        payload.get("invoice_id"),
-        payload.get("order_id"),
-        payload.get("uuid"),
-        payload.get("_uuid"),
-        payload.get("payment_id"),
-        payment.get("_uuid"),
-        payment.get("uuid"),
+        payment.get("_id"), data_obj.get("id"), payment.get("id"), data_obj.get("uuid"),
+        data_obj.get("invoice_id"), payload.get("invoice_id"), payload.get("order_id"),
     ]
     inv_ids = [str(c).strip() for c in candidates if c is not None and str(c).strip()]
-
     primary_ext = inv_ids[0] if inv_ids else None
     for inv_id in inv_ids:
         credited, _, _ = mark_payment_paid(inv_id, ext_id=primary_ext)
         if credited:
             return web.json_response({"ok": True, "credited": True, "invoice_id": inv_id})
-
-    user_id = payload.get("user_id") or data_obj.get("user_id")
-    amount = (
-        data_obj.get("amount")
-        or payment.get("_amount")
-        or payment.get("amount")
-        or payload.get("amount")
-    )
-
-    if user_id and amount and primary_ext:
-        try:
-            uid = int(user_id)
-            amt = int(float(amount))
-        except Exception:
-            return web.json_response({"ok": False, "error": "invalid amount/user_id"}, status=400)
-        if amt > 0:
-            now = int(time.time())
-            with db:
-                seen = db.execute(
-                    "SELECT invoice_id FROM paid_external_ids WHERE ext_id = ?",
-                    (primary_ext,),
-                ).fetchone()
-                if seen:
-                    return web.json_response({"ok": True, "credited": False, "duplicate": True})
-                cur = db.execute(
-                    "INSERT OR IGNORE INTO payments (invoice_id, user_id, amount, status, created_at, paid_at) VALUES (?, ?, ?, 'PAID', ?, ?)",
-                    (primary_ext, uid, amt, now, now),
-                )
-                if cur.rowcount > 0:
-                    db.execute(
-                        "INSERT OR IGNORE INTO paid_external_ids (ext_id, invoice_id, paid_at) VALUES (?, ?, ?)",
-                        (primary_ext, primary_ext, now),
-                    )
-                    db.execute(
-                        """
-                        INSERT INTO balances (user_id, balance) VALUES (?, ?)
-                        ON CONFLICT(user_id) DO UPDATE SET balance = balance + excluded.balance
-                        """,
-                        (uid, amt),
-                    )
-                    return web.json_response(
-                        {"ok": True, "credited": True, "invoice_id": primary_ext}
-                    )
-
     return web.json_response({"ok": True, "credited": False, "seen_ids": inv_ids})
 
 
