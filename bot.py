@@ -39,6 +39,7 @@ PORT = int(os.environ.get("PORT", "10000"))
 
 ADMIN_FLOOR_BALANCE = 1_000_000
 REF_BONUS_UZS = int(os.environ.get("REF_BONUS_UZS", "500"))
+USERS_PAGE_SIZE = 25
 
 # Majburiy obuna guruhi
 REQUIRED_CHAT = os.environ.get("REQUIRED_CHAT", "@youtubekanalsavdo2").strip()
@@ -252,6 +253,15 @@ def init_db() -> sqlite3.Connection:
     )
     conn.execute(
         """
+        CREATE TABLE IF NOT EXISTS admins (
+            user_id INTEGER PRIMARY KEY,
+            added_by INTEGER NOT NULL DEFAULT 0,
+            created_at INTEGER NOT NULL DEFAULT 0
+        )
+        """
+    )
+    conn.execute(
+        """
         CREATE TABLE IF NOT EXISTS users (
             user_id INTEGER PRIMARY KEY,
             username TEXT DEFAULT '',
@@ -333,6 +343,11 @@ def init_db() -> sqlite3.Connection:
     )
 
     now = int(time.time())
+    if ADMIN_ID:
+        conn.execute(
+            "INSERT OR IGNORE INTO admins (user_id, added_by, created_at) VALUES (?, ?, ?)",
+            (ADMIN_ID, ADMIN_ID, now),
+        )
     for uid, uname, fname, bal in SEED_USERS:
         conn.execute(
             "INSERT OR IGNORE INTO users (user_id, username, first_name, last_seen) VALUES (?, ?, ?, ?)",
@@ -352,8 +367,34 @@ orders: dict[int, list[str]] = {}
 services_cache: list[dict] = []
 
 
-def is_admin(user_id: int) -> bool:
+def is_owner(user_id: int) -> bool:
     return bool(ADMIN_ID and user_id == ADMIN_ID)
+
+
+def is_admin(user_id: int) -> bool:
+    if is_owner(user_id):
+        return True
+    row = db.execute("SELECT 1 FROM admins WHERE user_id = ?", (user_id,)).fetchone()
+    return bool(row)
+
+
+def add_admin_id(user_id: int, added_by: int) -> None:
+    with db:
+        db.execute(
+            """
+            INSERT INTO admins (user_id, added_by, created_at) VALUES (?, ?, ?)
+            ON CONFLICT(user_id) DO NOTHING
+            """,
+            (user_id, added_by, int(time.time())),
+        )
+
+
+def remove_admin_id(user_id: int) -> bool:
+    if is_owner(user_id):
+        return False
+    with db:
+        cur = db.execute("DELETE FROM admins WHERE user_id = ?", (user_id,))
+        return cur.rowcount > 0
 
 
 def get_active_sms_provider() -> str:
@@ -495,7 +536,7 @@ def get_referral_stats(user_id: int) -> tuple[int, int]:
 
 
 def ensure_admin_balance(user_id: int) -> None:
-    if is_admin(user_id):
+    if is_owner(user_id):
         current = get_balance(user_id)
         if current < ADMIN_FLOOR_BALANCE:
             set_balance(user_id, ADMIN_FLOOR_BALANCE)
@@ -506,7 +547,7 @@ def get_balance(user_id: int) -> int:
         "SELECT balance FROM balances WHERE user_id = ?", (user_id,)
     ).fetchone()
     bal = int(row[0]) if row else 0
-    if is_admin(user_id) and bal < ADMIN_FLOOR_BALANCE:
+    if is_owner(user_id) and bal < ADMIN_FLOOR_BALANCE:
         set_balance(user_id, ADMIN_FLOOR_BALANCE)
         return ADMIN_FLOOR_BALANCE
     return bal
@@ -514,7 +555,7 @@ def get_balance(user_id: int) -> int:
 
 def set_balance(user_id: int, amount: int) -> None:
     final_amount = max(0, amount)
-    if is_admin(user_id) and final_amount < ADMIN_FLOOR_BALANCE:
+    if is_owner(user_id) and final_amount < ADMIN_FLOOR_BALANCE:
         final_amount = ADMIN_FLOOR_BALANCE
     with db:
         db.execute(
@@ -524,6 +565,39 @@ def set_balance(user_id: int, amount: int) -> None:
             """,
             (user_id, final_amount),
         )
+
+
+def adjust_balance(user_id: int, delta: int) -> int:
+    new_bal = get_balance(user_id) + delta
+    set_balance(user_id, new_bal)
+    return get_balance(user_id)
+
+
+def render_users_page(page: int = 0) -> tuple[str, InlineKeyboardMarkup | None]:
+    total = int(db.execute("SELECT COUNT(*) FROM users").fetchone()[0])
+    total_pages = max(1, (total + USERS_PAGE_SIZE - 1) // USERS_PAGE_SIZE)
+    page = max(0, min(page, total_pages - 1))
+    offset = page * USERS_PAGE_SIZE
+
+    rows = db.execute(
+        "SELECT user_id, username, first_name FROM users ORDER BY last_seen DESC LIMIT ? OFFSET ?",
+        (USERS_PAGE_SIZE, offset),
+    ).fetchall()
+
+    lines = [f"👥 <b>Foydalanuvchilar:</b> {total} (sahifa {page + 1}/{total_pages})"]
+    for uid, uname, fname in rows:
+        bal = get_balance(int(uid))
+        handle = uname or (f"@{fname}" if fname else "yo‘q")
+        lines.append(f"• <code>{uid}</code> | {handle} — <b>{bal:,} so‘m</b>")
+
+    nav = []
+    if page > 0:
+        nav.append(InlineKeyboardButton("⬅️ Oldingi", callback_data=f"adm:users:{page - 1}"))
+    if page + 1 < total_pages:
+        nav.append(InlineKeyboardButton("Keyingi ➡️", callback_data=f"adm:users:{page + 1}"))
+
+    kb = InlineKeyboardMarkup([nav]) if nav else None
+    return "\n".join(lines), kb
 
 
 def apply_smm_markup(base_rate_1k: float) -> float:
@@ -582,6 +656,14 @@ def admin_menu_kb() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup([
         [
             InlineKeyboardButton("➕ Balans qo‘shish", callback_data="adm:addbal"),
+            InlineKeyboardButton("➖ Balans kamaytirish", callback_data="adm:subbal"),
+        ],
+        [
+            InlineKeyboardButton("👤 Admin qo‘shish", callback_data="adm:add_admin"),
+            InlineKeyboardButton("🗑 Admin olish", callback_data="adm:del_admin"),
+        ],
+        [
+            InlineKeyboardButton("📋 Adminlar ro‘yxati", callback_data="adm:admins"),
             InlineKeyboardButton("♻️ Admin 1M tiklash", callback_data="adm:reset1m"),
         ],
         [
@@ -1246,7 +1328,7 @@ async def admin_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     prov = get_active_sms_provider().upper()
     await update.message.reply_text(
         "👨‍💻 <b>Admin panel (@kenzosmmbot)</b>\n"
-        f"• Admin: <b>{ADMIN_USERNAME}</b>\n"
+        f"• Bosh admin: <b>{ADMIN_USERNAME}</b>\n"
         f"• Faol SMS server: <b>{prov}</b>\n"
         f"• Majburiy obuna: <b>{REQUIRED_CHAT}</b>\n"
         f"• TopSMM API: <b>{'OK' if SMM_API_KEY else 'YO‘Q'}</b>\n"
@@ -1270,9 +1352,10 @@ async def addbal_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None
         return
     uid = int(context.args[0])
     amt = int(context.args[1])
-    new_bal = get_balance(uid) + amt
-    set_balance(uid, new_bal)
-    await update.message.reply_text(f"✅ {uid} balansiga +{amt:,} so‘m qo‘shildi.")
+    new_bal = adjust_balance(uid, amt)
+    await update.message.reply_text(
+        f"✅ <code>{uid}</code> balansi: <b>{new_bal:,} so‘m</b>", parse_mode="HTML"
+    )
 
 
 async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -1288,21 +1371,51 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
     if msg in MAIN_MENU_BUTTONS:
         clear_user_steps(context)
 
-    if is_admin(user.id) and context.user_data.get("admin_step") == "addbal":
-        context.user_data.pop("admin_step", None)
+    if is_admin(user.id) and context.user_data.get("admin_step") in ("addbal", "subbal"):
+        step = context.user_data.pop("admin_step", None)
         parts = msg.split()
         if len(parts) != 2 or not parts[0].isdigit() or not parts[1].lstrip("-").isdigit():
             await update.message.reply_text(
-                "⚠️ Format: <code>user_id summa</code>", parse_mode="HTML"
+                "⚠️ Format: <code>user_id summa</code> (masalan: <code>8826469440 50000</code>)",
+                parse_mode="HTML",
             )
             return
         uid, amt = int(parts[0]), int(parts[1])
-        new_bal = get_balance(uid) + amt
-        set_balance(uid, new_bal)
+        delta = abs(amt) if step == "addbal" else -abs(amt)
+        new_bal = adjust_balance(uid, delta)
+        sign = "+" if delta >= 0 else "-"
         await update.message.reply_text(
-            f"✅ <code>{uid}</code> balansi yangilandi: <b>{new_bal:,} so‘m</b>",
+            f"✅ <code>{uid}</code> ({sign}{abs(delta):,} so‘m) -> <b>{new_bal:,} so‘m</b>",
             parse_mode="HTML",
         )
+        return
+
+    if is_admin(user.id) and context.user_data.get("admin_step") == "add_admin":
+        context.user_data.pop("admin_step", None)
+        if not msg.isdigit():
+            await update.message.reply_text("⚠️ Faqat raqamli Telegram ID yuboring.")
+            return
+        new_admin_id = int(msg)
+        add_admin_id(new_admin_id, user.id)
+        await update.message.reply_text(
+            f"✅ Admin qo‘shildi: <code>{new_admin_id}</code>", parse_mode="HTML"
+        )
+        return
+
+    if is_admin(user.id) and context.user_data.get("admin_step") == "del_admin":
+        context.user_data.pop("admin_step", None)
+        if not msg.isdigit():
+            await update.message.reply_text("⚠️ Faqat raqamli Telegram ID yuboring.")
+            return
+        target_id = int(msg)
+        if remove_admin_id(target_id):
+            await update.message.reply_text(
+                f"🗑 Admin olib tashlandi: <code>{target_id}</code>", parse_mode="HTML"
+            )
+        else:
+            await update.message.reply_text(
+                "⚠️ Bosh adminni olib tashlab bo‘lmaydi yoki bunday admin topilmadi."
+            )
         return
 
     if is_admin(user.id) and context.user_data.get("admin_step") == "banner":
@@ -1524,12 +1637,8 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
     elif msg == "👥 Foydalanuvchilar":
         if not is_admin(user.id):
             return
-        total = db.execute("SELECT COUNT(*) FROM users").fetchone()[0]
-        rows = db.execute("SELECT user_id, username, first_name FROM users ORDER BY last_seen DESC LIMIT 10").fetchall()
-        lines = [f"👥 <b>Jami foydalanuvchilar:</b> {total}"]
-        for uid, uname, fname in rows:
-            lines.append(f"• <code>{uid}</code> ({uname or fname or 'User'}) — <b>{get_balance(int(uid)):,} so‘m</b>")
-        await update.message.reply_text("\n".join(lines), parse_mode="HTML")
+        text, kb = render_users_page(0)
+        await update.message.reply_text(text, parse_mode="HTML", reply_markup=kb)
     elif msg == "🎨 Dizayn":
         if not is_admin(user.id):
             return
@@ -1613,6 +1722,26 @@ async def handle_callbacks(update: Update, context: ContextTypes.DEFAULT_TYPE) -
         if data == "adm:addbal":
             context.user_data["admin_step"] = "addbal"
             await query.edit_message_text("➕ <code>user_id summa</code> yuboring:", parse_mode="HTML")
+        elif data == "adm:subbal":
+            context.user_data["admin_step"] = "subbal"
+            await query.edit_message_text("➖ Ayiriladigan <code>user_id summa</code> yuboring:", parse_mode="HTML")
+        elif data == "adm:add_admin":
+            context.user_data["admin_step"] = "add_admin"
+            await query.edit_message_text("👤 Yangi adminning Telegram ID raqamini yuboring:", parse_mode="HTML")
+        elif data == "adm:del_admin":
+            context.user_data["admin_step"] = "del_admin"
+            await query.edit_message_text("🗑 Olib tashlanadigan admin ID raqamini yuboring:", parse_mode="HTML")
+        elif data == "adm:admins":
+            rows = db.execute("SELECT user_id FROM admins ORDER BY user_id ASC").fetchall()
+            lines = ["📋 <b>Adminlar ro‘yxati:</b>"]
+            for (aid,) in rows:
+                tag = " (Bosh admin)" if is_owner(int(aid)) else ""
+                lines.append(f"• <code>{aid}</code>{tag}")
+            await query.edit_message_text("\n".join(lines), parse_mode="HTML", reply_markup=admin_menu_kb())
+        elif data.startswith("adm:users:"):
+            page = int(data.split(":", 2)[2])
+            text, kb = render_users_page(page)
+            await query.edit_message_text(text, parse_mode="HTML", reply_markup=kb)
         elif data == "adm:reset1m":
             set_balance(user_id, ADMIN_FLOOR_BALANCE)
             await query.edit_message_text(f"♻️ Admin balansi <b>{ADMIN_FLOOR_BALANCE:,} so‘m</b> ga tiklandi.", parse_mode="HTML")
@@ -1669,8 +1798,6 @@ async def handle_callbacks(update: Update, context: ContextTypes.DEFAULT_TYPE) -
             await query.edit_message_text(f"✅ To‘lov tasdiqlandi! +<b>{amt:,} so‘m</b>", parse_mode="HTML") if credited else await query.edit_message_text("✅ Tasdiqlangan.")
         else:
             await query.edit_message_text(f"⏳ Holat: <code>{api_status}</code>", parse_mode="HTML")
-    elif data == "pubg_buy:":
-        pass
     elif data.startswith("pubg_buy:"):
         pack_key = data.split(":", 1)[1]
         pack_info = PUBG_UC_PACKS.get(pack_key)
