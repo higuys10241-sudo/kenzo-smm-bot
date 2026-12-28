@@ -50,26 +50,35 @@ if REQUIRED_CHAT and not REQUIRED_CHAT.startswith("@") and not REQUIRED_CHAT.sta
     REQUIRED_CHAT = f"@{REQUIRED_CHAT}"
 REQUIRED_CHAT_URL = f"https://t.me/{REQUIRED_CHAT.lstrip('@')}"
 
-# Skrinshtotdagi 16 ta boshlang'ich foydalanuvchi (ulardan keyingisi yangi hisoblanadi)
-BASELINE_USER_IDS = {
-    8826469440,
-    5272925119,
-    8539558500,
-    9100420858,
-    8979807372,
-    8520619627,
-    7639503651,
-    8702034389,
-    851617182,
-    5003744070,
-    6711610560,
-    7235379807,
-    7655757061,
-    8324338302,
-    8724863381,
-    8825309233,
+# Custom / Premium emoji ID'lari (xabar matnlarida <tg-emoji> sifatida ishlaydi)
+CUSTOM_EMOJIS: dict[str, str] = {
+    "sparkle": os.environ.get("EMOJI_SPARKLE", ""),
+    "fire": os.environ.get("EMOJI_FIRE", ""),
+    "phone": os.environ.get("EMOJI_PHONE", ""),
+    "star": os.environ.get("EMOJI_STAR", ""),
+    "gamepad": os.environ.get("EMOJI_GAMEPAD", ""),
+    "money": os.environ.get("EMOJI_MONEY", ""),
+    "card": os.environ.get("EMOJI_CARD", ""),
+    "gift": os.environ.get("EMOJI_GIFT", ""),
+    "box": os.environ.get("EMOJI_BOX", ""),
+    "book": os.environ.get("EMOJI_BOOK", ""),
+    "gear": os.environ.get("EMOJI_GEAR", ""),
+    "crown": os.environ.get("EMOJI_CROWN", ""),
+    "users": os.environ.get("EMOJI_USERS", ""),
+    "palette": os.environ.get("EMOJI_PALETTE", ""),
+    "warn": os.environ.get("EMOJI_WARN", ""),
+    "ok": os.environ.get("EMOJI_OK", ""),
 }
 
+
+def tg_emoji(key: str, fallback: str) -> str:
+    eid = CUSTOM_EMOJIS.get(key, "").strip()
+    if eid.isdigit():
+        return f'<tg-emoji emoji-id="{eid}">{fallback}</tg-emoji>'
+    return fallback
+
+
+# Bazaviy 16 ta foydalanuvchi (ID, username, first_name, balans)
 SEED_USERS = [
     (8826469440, "@kenzo_youtuber", "kenzo_youtuber", 1_000_000),
     (5272925119, "@Halolchiaka", "Halolchiaka", 0),
@@ -88,15 +97,15 @@ SEED_USERS = [
     (8724863381, "@p1rnazarovv", "p1rnazarovv", 0),
     (8825309233, "@kralbayev", "kralbayev", 0),
 ]
+BASELINE_USER_IDS = [u[0] for u in SEED_USERS]
 
 
 def clean_url(raw: str, default: str) -> str:
     val = (raw or "").strip()
-    url_match = re.search(r"https?://[^\s\]\)\>\"']+", val)
-    if url_match:
-        val = url_match.group(0)
-    val = val.strip("[]()<>\"' ").rstrip("/")
-    return val or default
+    m = re.search(r"https?://[^\s\]\)\>\"']+", val)
+    if m:
+        val = m.group(0)
+    return val.strip("[]()<>\"' ").rstrip("/") or default
 
 
 # Nakrutka: TopSMM (+25% ustama)
@@ -104,7 +113,7 @@ SMM_API_URL = clean_url(os.environ.get("SMM_API_URL", ""), "https://topsmm.uz/ap
 SMM_API_KEY = os.environ.get("SMM_API_KEY", "").strip()
 SMM_MARKUP_PCT = 25.0
 
-# Stars / Gift / Premium kursi va ustamasi (math.ceil -> verguldan keyin 0, +1)
+# Stars / Gift / Premium kursi va ustamasi
 RUB_TO_UZS = 147.17
 SP_MARKUP = 1.25
 
@@ -129,15 +138,8 @@ HEROSMS_API_URL = clean_url(
 )
 HEROSMS_API_KEY = os.environ.get("HEROSMS_API_KEY", "").strip()
 HEROSMS_COUNTRY_MAP = {
-    "uz": "40",
-    "ru": "0",
-    "id": "6",
-    "us": "187",
-    "ph": "4",
-    "de": "43",
-    "kz": "2",
-    "in": "22",
-    "tr": "62",
+    "uz": "40", "ru": "0", "id": "6", "us": "187", "ph": "4",
+    "de": "43", "kz": "2", "in": "22", "tr": "62",
 }
 
 SMSTC_API_URL = clean_url(
@@ -162,45 +164,33 @@ CHECKOUT_WEBHOOK_SECRET = os.environ.get("CHECKOUT_WEBHOOK_SECRET", "").strip()
 CHECKOUT_MIN_AMOUNT = int(os.environ.get("CHECKOUT_MIN_AMOUNT", "1000"))
 
 MAIN_MENU_BUTTONS = {
-    "🔥 Nakrutka (SMM)",
-    "📱 Virtual nomer",
-    "⭐️ Stars va Premium",
-    "🎮 PUBG UC",
-    "💰 Balans",
-    "💳 Balansni to‘ldirish",
-    "🎁 Referal",
-    "📦 Buyurtmalarim",
-    "📘 Qo‘llanma",
-    "⚙️ Sozlamalar / Yordam",
-    "👑 Admin boshqaruvi",
-    "👥 Foydalanuvchilar",
-    "🎨 Dizayn",
+    "🔥 Nakrutka (SMM)", "📱 Virtual nomer", "⭐️ Stars va Premium", "🎮 PUBG UC",
+    "💰 Balans", "💳 Balansni to‘ldirish", "🎁 Referal", "📦 Buyurtmalarim",
+    "📘 Qo‘llanma", "⚙️ Sozlamalar / Yordam", "👑 Admin boshqaruvi",
+    "👥 Foydalanuvchilar", "🎨 Dizayn",
 }
 
 SMS_COUNTRIES = [
-    ("🇺🇿 O‘zbekiston", "uz"),
-    ("🇷🇺 Rossiya", "ru"),
-    ("🇮🇩 Indoneziya", "id"),
-    ("🇺🇸 AQSH", "us"),
-    ("🇵🇭 Filippin", "ph"),
-    ("🇩🇪 Germaniya", "de"),
-    ("🇰🇿 Qozog‘iston", "kz"),
-    ("🇮🇳 Hindiston", "in"),
-    ("🇹🇷 Turkiya", "tr"),
+    ("🇺🇿 O‘zbekiston", "uz"), ("🇷🇺 Rossiya", "ru"), ("🇮🇩 Indoneziya", "id"),
+    ("🇺🇸 AQSH", "us"), ("🇵🇭 Filippin", "ph"), ("🇩🇪 Germaniya", "de"),
+    ("🇰🇿 Qozog‘iston", "kz"), ("🇮🇳 Hindiston", "in"), ("🇹🇷 Turkiya", "tr"),
 ]
-
-SMS_SERVICE_PRICES = {
-    "go": 600,
-    "wa": 12000,
-    "tg": 7500,
-}
-
+SMS_SERVICE_PRICES = {"go": 600, "wa": 12000, "tg": 7500}
 SMS_FIXED_PRICES = {c: 7500 for _, c in SMS_COUNTRIES}
 SMS_SERVICE_MAP = {"tg": "tg", "wa": "wa", "go": "go"}
 
-# 1 - Servis: Vak-SMS (Telegram)
+
+def chunk_10(items: list[dict], prefix: str) -> dict[str, tuple[str, list[dict]]]:
+    sections: dict[str, tuple[str, list[dict]]] = {}
+    for i in range(0, len(items), 10):
+        idx = (i // 10) + 1
+        sections[f"{prefix}{idx}"] = (f"{idx} - Bo‘lim", items[i : i + 10])
+    return sections
+
+
+# 1 - Servis (Vak-SMS)
 VAK_TG_SERVICES = [
-    {"code": "uz", "flag": "🇺🇿", "name": "O‘zbekiston", "usd": 0.66, "count": "API"},
+    {"code": "uz", "flag": "🇺🇿", "name": "O‘zbekiston", "usd": 0.66, "count": "zaxira"},
     {"code": "id", "flag": "🇮🇩", "name": "Indoneziya", "usd": 0.0525, "count": "87.75K"},
     {"code": "cl", "flag": "🇨🇱", "name": "Chili", "usd": 0.15, "count": "21.57K"},
     {"code": "co", "flag": "🇨🇴", "name": "Kolumbiya", "usd": 0.29, "count": "18.64K"},
@@ -212,306 +202,85 @@ VAK_TG_SERVICES = [
     {"code": "us_v", "flag": "🇺🇸", "name": "AQSH (Virtual)", "usd": 2.1004, "count": "2.98M"},
     {"code": "ch", "flag": "🇨🇭", "name": "Shveytsariya", "usd": 4.5639, "count": "19.07K"},
 ]
+VAK_TG_SECTIONS = chunk_10(VAK_TG_SERVICES, "sec")
 
-# 2 - Servis: SMS.TC (Telegram) — UZB ham +35% ustama bilan
+# 2 - Servis (SMS.TC) — UZB ham +35% ustama bilan
 SMSTC_TG_TOP10 = [
-    {"code": "cm", "flag": "🇨🇲", "name": "Cameroon", "usd": 0.13, "count": None},
-    {"code": "id", "flag": "🇮🇩", "name": "Indonesia", "usd": 0.17, "count": None},
-    {"code": "co", "flag": "🇨🇴", "name": "Colombia", "usd": 0.21, "count": None},
-    {"code": "sn", "flag": "🇸🇳", "name": "Senegal", "usd": 0.24, "count": None},
-    {"code": "ps", "flag": "🇵🇸", "name": "Palestine", "usd": 0.26, "count": None},
-    {"code": "tl", "flag": "🇹🇱", "name": "East Timor", "usd": 0.29, "count": None},
-    {"code": "hn", "flag": "🇭🇳", "name": "Honduras", "usd": 0.31, "count": None},
-    {"code": "cn", "flag": "🇨🇳", "name": "China", "usd": 0.38, "count": None},
-    {"code": "ca", "flag": "🇨🇦", "name": "Canada", "usd": 0.40, "count": None},
-    {"code": "ph", "flag": "🇵🇭", "name": "Philippines", "usd": 0.40, "count": None},
+    {"code": "cm", "flag": "🇨🇲", "name": "Cameroon", "usd": 0.13, "count": "zaxira"},
+    {"code": "id", "flag": "🇮🇩", "name": "Indonesia", "usd": 0.17, "count": "zaxira"},
+    {"code": "co", "flag": "🇨🇴", "name": "Colombia", "usd": 0.21, "count": "zaxira"},
+    {"code": "sn", "flag": "🇸🇳", "name": "Senegal", "usd": 0.24, "count": "zaxira"},
+    {"code": "ps", "flag": "🇵🇸", "name": "Palestine", "usd": 0.26, "count": "zaxira"},
+    {"code": "tl", "flag": "🇹🇱", "name": "East Timor", "usd": 0.29, "count": "zaxira"},
+    {"code": "hn", "flag": "🇭🇳", "name": "Honduras", "usd": 0.31, "count": "zaxira"},
+    {"code": "cn", "flag": "🇨🇳", "name": "China", "usd": 0.38, "count": "zaxira"},
+    {"code": "ca", "flag": "🇨🇦", "name": "Canada", "usd": 0.40, "count": "zaxira"},
+    {"code": "ph", "flag": "🇵🇭", "name": "Philippines", "usd": 0.40, "count": "zaxira"},
 ]
+SMSTC_TG_ALL = [
+    {"code": "ke", "flag": "🇰🇪", "name": "Kenya", "usd": 0.40, "count": "zaxira"},
+    {"code": "eg", "flag": "🇪🇬", "name": "Egypt", "usd": 0.40, "count": "zaxira"},
+    {"code": "ma", "flag": "🇲🇦", "name": "Morocco", "usd": 0.40, "count": "zaxira"},
+    {"code": "ni", "flag": "🇳🇮", "name": "Nicaragua", "usd": 0.40, "count": "zaxira"},
+    {"code": "gd", "flag": "🇬🇩", "name": "Grenada", "usd": 0.40, "count": "zaxira"},
+    {"code": "et", "flag": "🇪🇹", "name": "Ethiopia", "usd": 0.41, "count": "zaxira"},
+    {"code": "bj", "flag": "🇧🇯", "name": "Benin", "usd": 0.42, "count": "zaxira"},
+    {"code": "aw", "flag": "🇦🇼", "name": "Aruba", "usd": 0.42, "count": "zaxira"},
+    {"code": "fj", "flag": "🇫🇯", "name": "Fiji", "usd": 0.42, "count": "zaxira"},
+    {"code": "ug", "flag": "🇺🇬", "name": "Uganda", "usd": 0.43, "count": "zaxira"},
+    {"code": "bo", "flag": "🇧🇴", "name": "Bolivia", "usd": 0.44, "count": "zaxira"},
+    {"code": "ao", "flag": "🇦🇴", "name": "Angola", "usd": 0.45, "count": "zaxira"},
+    {"code": "pr", "flag": "🇵🇷", "name": "Puerto Rico", "usd": 0.46, "count": "zaxira"},
+    {"code": "py", "flag": "🇵🇾", "name": "Paraguay", "usd": 0.47, "count": "zaxira"},
+    {"code": "lk", "flag": "🇱🇰", "name": "Sri Lanka", "usd": 0.48, "count": "zaxira"},
+    {"code": "ad", "flag": "🇦🇩", "name": "Andorra", "usd": 0.50, "count": "zaxira"},
+    {"code": "tz", "flag": "🇹🇿", "name": "Tanzania", "usd": 0.50, "count": "zaxira"},
+    {"code": "mz", "flag": "🇲🇿", "name": "Mozambique", "usd": 0.50, "count": "zaxira"},
+    {"code": "jm", "flag": "🇯🇲", "name": "Jamaica", "usd": 0.50, "count": "zaxira"},
+    {"code": "dm", "flag": "🇩🇲", "name": "Dominica", "usd": 0.50, "count": "zaxira"},
+    {"code": "uz", "flag": "🇺🇿", "name": "Uzbekistan", "usd": 1.20, "count": "zaxira"},
+    {"code": "us", "flag": "🇺🇸", "name": "USA", "usd": 0.60, "count": "zaxira"},
+    {"code": "gb", "flag": "🇬🇧", "name": "United Kingdom", "usd": 0.70, "count": "zaxira"},
+    {"code": "tr", "flag": "🇹🇷", "name": "Türkiye", "usd": 1.28, "count": "zaxira"},
+    {"code": "de", "flag": "🇩🇪", "name": "Germany", "usd": 1.15, "count": "zaxira"},
+    {"code": "fr", "flag": "🇫🇷", "name": "France", "usd": 1.12, "count": "zaxira"},
+    {"code": "kz", "flag": "🇰🇿", "name": "Kazakhstan", "usd": 1.08, "count": "zaxira"},
+    {"code": "jp", "flag": "🇯🇵", "name": "Japan", "usd": 1.11, "count": "zaxira"},
+    {"code": "nl", "flag": "🇳🇱", "name": "Netherlands", "usd": 1.14, "count": "zaxira"},
+    {"code": "at", "flag": "🇦🇹", "name": "Austria", "usd": 1.50, "count": "zaxira"},
+]
+SMSTC_TG_SECTIONS = {"top10": ("Top 10 arzon davlatlar", SMSTC_TG_TOP10), **chunk_10(SMSTC_TG_ALL, "sec")}
 
-SMSTC_TG_SECTIONS = {
-    "top10": ("💸 Top 10 arzon davlatlar", SMSTC_TG_TOP10),
-    "sec1": ("🌍 1 - Bo‘lim ($0.40–$0.45)", [
-        {"code": "ke", "flag": "🇰🇪", "name": "Kenya", "usd": 0.40, "count": None},
-        {"code": "eg", "flag": "🇪🇬", "name": "Egypt", "usd": 0.40, "count": None},
-        {"code": "ma", "flag": "🇲🇦", "name": "Morocco", "usd": 0.40, "count": None},
-        {"code": "ni", "flag": "🇳🇮", "name": "Nicaragua", "usd": 0.40, "count": None},
-        {"code": "gd", "flag": "🇬🇩", "name": "Grenada", "usd": 0.40, "count": None},
-        {"code": "et", "flag": "🇪🇹", "name": "Ethiopia", "usd": 0.41, "count": None},
-        {"code": "bj", "flag": "🇧🇯", "name": "Benin", "usd": 0.42, "count": None},
-        {"code": "aw", "flag": "🇦🇼", "name": "Aruba", "usd": 0.42, "count": None},
-        {"code": "fj", "flag": "🇫🇯", "name": "Fiji", "usd": 0.42, "count": None},
-        {"code": "ug", "flag": "🇺🇬", "name": "Uganda", "usd": 0.43, "count": None},
-        {"code": "bo", "flag": "🇧🇴", "name": "Bolivia", "usd": 0.44, "count": None},
-        {"code": "ao", "flag": "🇦🇴", "name": "Angola", "usd": 0.45, "count": None},
-    ]),
-    "sec2": ("🌍 2 - Bo‘lim ($0.46–$0.52)", [
-        {"code": "pr", "flag": "🇵🇷", "name": "Puerto Rico", "usd": 0.46, "count": None},
-        {"code": "py", "flag": "🇵🇾", "name": "Paraguay", "usd": 0.47, "count": None},
-        {"code": "lk", "flag": "🇱🇰", "name": "Sri Lanka", "usd": 0.48, "count": None},
-        {"code": "ad", "flag": "🇦🇩", "name": "Andorra", "usd": 0.50, "count": None},
-        {"code": "tz", "flag": "🇹🇿", "name": "Tanzania", "usd": 0.50, "count": None},
-        {"code": "mz", "flag": "🇲🇿", "name": "Mozambique", "usd": 0.50, "count": None},
-        {"code": "jm", "flag": "🇯🇲", "name": "Jamaica", "usd": 0.50, "count": None},
-        {"code": "dm", "flag": "🇩🇲", "name": "Dominica", "usd": 0.50, "count": None},
-        {"code": "rw", "flag": "🇷🇼", "name": "Rwanda", "usd": 0.50, "count": None},
-        {"code": "zm", "flag": "🇿🇲", "name": "Zambia", "usd": 0.50, "count": None},
-        {"code": "kw", "flag": "🇰🇼", "name": "Kuwait", "usd": 0.50, "count": None},
-        {"code": "om", "flag": "🇴🇲", "name": "Oman", "usd": 0.50, "count": None},
-        {"code": "gy", "flag": "🇬🇾", "name": "Guyana", "usd": 0.50, "count": None},
-        {"code": "ng", "flag": "🇳🇬", "name": "Nigeria", "usd": 0.50, "count": None},
-        {"code": "ml", "flag": "🇲🇱", "name": "Mali", "usd": 0.51, "count": None},
-        {"code": "bd", "flag": "🇧🇩", "name": "Bangladesh", "usd": 0.52, "count": None},
-        {"code": "pk", "flag": "🇵🇰", "name": "Pakistan", "usd": 0.52, "count": None},
-        {"code": "np", "flag": "🇳🇵", "name": "Nepal", "usd": 0.52, "count": None},
-        {"code": "lr", "flag": "🇱🇷", "name": "Liberia", "usd": 0.52, "count": None},
-        {"code": "mc", "flag": "🇲🇨", "name": "Monaco", "usd": 0.52, "count": None},
-        {"code": "ga", "flag": "🇬🇦", "name": "Gabon", "usd": 0.52, "count": None},
-        {"code": "mv", "flag": "🇲🇻", "name": "Maldives", "usd": 0.52, "count": None},
-        {"code": "bs", "flag": "🇧🇸", "name": "Bahamas", "usd": 0.52, "count": None},
-        {"code": "mw", "flag": "🇲🇼", "name": "Malawi", "usd": 0.52, "count": None},
-        {"code": "to", "flag": "🇹🇴", "name": "Tonga", "usd": 0.52, "count": None},
-        {"code": "ws", "flag": "🇼🇸", "name": "Samoa", "usd": 0.52, "count": None},
-        {"code": "kr", "flag": "🇰🇷", "name": "Güney Kore", "usd": 0.52, "count": None},
-        {"code": "sz", "flag": "🇸🇿", "name": "Eswatini", "usd": 0.52, "count": None},
-        {"code": "do", "flag": "🇩🇴", "name": "Dominican Republic", "usd": 0.52, "count": None},
-    ]),
-    "sec3": ("🌍 3 - Bo‘lim ($0.56–$0.60)", [
-        {"code": "tm", "flag": "🇹🇲", "name": "Turkmenistan", "usd": 0.56, "count": None},
-        {"code": "sd", "flag": "🇸🇩", "name": "Sudan", "usd": 0.57, "count": None},
-        {"code": "ht", "flag": "🇭🇹", "name": "Haiti", "usd": 0.57, "count": None},
-        {"code": "mn", "flag": "🇲🇳", "name": "Mongolia", "usd": 0.57, "count": None},
-        {"code": "ly", "flag": "🇱🇾", "name": "Libya", "usd": 0.57, "count": None},
-        {"code": "ls", "flag": "🇱🇸", "name": "Lesotho", "usd": 0.57, "count": None},
-        {"code": "so", "flag": "🇸🇴", "name": "Somalia", "usd": 0.57, "count": None},
-        {"code": "bf", "flag": "🇧🇫", "name": "Burkina Faso", "usd": 0.57, "count": None},
-        {"code": "lb", "flag": "🇱🇧", "name": "Lebanon", "usd": 0.57, "count": None},
-        {"code": "gf", "flag": "🇬🇫", "name": "French Guiana", "usd": 0.57, "count": None},
-        {"code": "gq", "flag": "🇬🇶", "name": "Equatorial Guinea", "usd": 0.57, "count": None},
-        {"code": "er", "flag": "🇪🇷", "name": "Eritrea", "usd": 0.57, "count": None},
-        {"code": "sc", "flag": "🇸🇨", "name": "Seychelles", "usd": 0.57, "count": None},
-        {"code": "re", "flag": "🇷🇪", "name": "Reunion", "usd": 0.57, "count": None},
-        {"code": "lc", "flag": "🇱🇨", "name": "Saint Lucia", "usd": 0.57, "count": None},
-        {"code": "bn", "flag": "🇧🇳", "name": "Brunei", "usd": 0.57, "count": None},
-        {"code": "dz", "flag": "🇩🇿", "name": "Algeria", "usd": 0.58, "count": None},
-        {"code": "na", "flag": "🇳🇦", "name": "Namibia", "usd": 0.58, "count": None},
-        {"code": "sv", "flag": "🇸🇻", "name": "El Salvador", "usd": 0.58, "count": None},
-        {"code": "tn", "flag": "🇹🇳", "name": "Tunus", "usd": 0.58, "count": None},
-        {"code": "sl", "flag": "🇸🇱", "name": "Sierra Leone", "usd": 0.59, "count": None},
-        {"code": "kn", "flag": "🇰🇳", "name": "Saint Kitts and Nevis", "usd": 0.60, "count": None},
-        {"code": "us", "flag": "🇺🇸", "name": "USA", "usd": 0.60, "count": None},
-        {"code": "hr", "flag": "🇭🇷", "name": "Croatia", "usd": 0.60, "count": None},
-        {"code": "mm", "flag": "🇲🇲", "name": "Myanmar", "usd": 0.60, "count": None},
-        {"code": "ne", "flag": "🇳🇪", "name": "Niger", "usd": 0.60, "count": None},
-        {"code": "ci", "flag": "🇨🇮", "name": "Ivory Coast", "usd": 0.60, "count": None},
-        {"code": "rs", "flag": "🇷🇸", "name": "Serbia", "usd": 0.60, "count": None},
-        {"code": "td", "flag": "🇹🇩", "name": "Chad", "usd": 0.60, "count": None},
-        {"code": "gn", "flag": "🇬🇳", "name": "Guinea", "usd": 0.60, "count": None},
-        {"code": "zw", "flag": "🇿🇼", "name": "Zimbabwe", "usd": 0.60, "count": None},
-        {"code": "ec", "flag": "🇪🇨", "name": "Ecuador", "usd": 0.60, "count": None},
-        {"code": "pa", "flag": "🇵🇦", "name": "Panama", "usd": 0.60, "count": None},
-        {"code": "mr", "flag": "🇲🇷", "name": "Mauritania", "usd": 0.60, "count": None},
-        {"code": "bb", "flag": "🇧🇧", "name": "Barbados", "usd": 0.60, "count": None},
-        {"code": "bi", "flag": "🇧🇮", "name": "Burundi", "usd": 0.60, "count": None},
-        {"code": "bz", "flag": "🇧🇿", "name": "Belize", "usd": 0.60, "count": None},
-        {"code": "km", "flag": "🇰🇲", "name": "Comoros", "usd": 0.60, "count": None},
-        {"code": "bh", "flag": "🇧🇭", "name": "Bahrain", "usd": 0.60, "count": None},
-        {"code": "me", "flag": "🇲🇪", "name": "Montenegro", "usd": 0.60, "count": None},
-        {"code": "pt", "flag": "🇵🇹", "name": "Portugal", "usd": 0.60, "count": None},
-    ]),
-    "sec4": ("🌍 4 - Bo‘lim ($0.61–$0.66+)", [
-        {"code": "hu", "flag": "🇭🇺", "name": "Hungary", "usd": 0.61, "count": None},
-        {"code": "gh", "flag": "🇬🇭", "name": "Gana", "usd": 0.64, "count": None},
-        {"code": "af", "flag": "🇦🇫", "name": "Afghanistan", "usd": 0.66, "count": None},
-        {"code": "la", "flag": "🇱🇦", "name": "Laos", "usd": 0.66, "count": None},
-        {"code": "hr", "flag": "🇭🇷", "name": "Croatia", "usd": 0.60, "count": None},
-        {"code": "mm", "flag": "🇲🇲", "name": "Myanmar", "usd": 0.60, "count": None},
-        {"code": "ne", "flag": "🇳🇪", "name": "Niger", "usd": 0.60, "count": None},
-        {"code": "ci", "flag": "🇨🇮", "name": "Ivory Coast", "usd": 0.60, "count": None},
-        {"code": "rs", "flag": "🇷🇸", "name": "Serbia", "usd": 0.60, "count": None},
-        {"code": "td", "flag": "🇹🇩", "name": "Chad", "usd": 0.60, "count": None},
-    ]),
-    "sec5": ("🌍 5 - Bo‘lim ($0.66–$0.73)", [
-        {"code": "cv", "flag": "🇨🇻", "name": "Cape Verde", "usd": 0.66, "count": None},
-        {"code": "re", "flag": "🇷🇪", "name": "Reunion", "usd": 0.66, "count": None},
-        {"code": "lc", "flag": "🇱🇨", "name": "Saint Lucia", "usd": 0.66, "count": None},
-        {"code": "ss", "flag": "🇸🇸", "name": "Güney Sudan", "usd": 0.66, "count": None},
-        {"code": "sc", "flag": "🇸🇨", "name": "Seychelles", "usd": 0.66, "count": None},
-        {"code": "tg_c", "flag": "🇹🇬", "name": "Togo", "usd": 0.67, "count": None},
-        {"code": "mg", "flag": "🇲🇬", "name": "Madagascar", "usd": 0.68, "count": None},
-        {"code": "sr", "flag": "🇸🇷", "name": "Suriname", "usd": 0.68, "count": None},
-        {"code": "sn", "flag": "🇸🇳", "name": "Senegal", "usd": 0.68, "count": None},
-        {"code": "gb", "flag": "🇬🇧", "name": "United Kingdom", "usd": 0.70, "count": None},
-        {"code": "al", "flag": "🇦🇱", "name": "Albania", "usd": 0.70, "count": None},
-        {"code": "vn", "flag": "🇻🇳", "name": "Vietnam", "usd": 0.70, "count": None},
-        {"code": "gm", "flag": "🇬🇲", "name": "Gambia", "usd": 0.70, "count": None},
-        {"code": "kn", "flag": "🇰🇳", "name": "Saint Kitts and Nevis", "usd": 0.70, "count": None},
-        {"code": "mk", "flag": "🇲🇰", "name": "North Macedonia", "usd": 0.70, "count": None},
-        {"code": "qa", "flag": "🇶🇦", "name": "Katar", "usd": 0.70, "count": None},
-        {"code": "in", "flag": "🇮🇳", "name": "India", "usd": 0.71, "count": None},
-        {"code": "be", "flag": "🇧🇪", "name": "Belgium", "usd": 0.72, "count": None},
-        {"code": "gr", "flag": "🇬🇷", "name": "Greece", "usd": 0.72, "count": None},
-        {"code": "lu", "flag": "🇱🇺", "name": "Luxembourg", "usd": 0.73, "count": None},
-    ]),
-    "sec6": ("🌍 6 - Bo‘lim ($0.76–$0.90)", [
-        {"code": "cr", "flag": "🇨🇷", "name": "Costa Rica", "usd": 0.76, "count": None},
-        {"code": "br", "flag": "🇧🇷", "name": "Brazil", "usd": 0.80, "count": None},
-        {"code": "cg", "flag": "🇨🇬", "name": "Congo", "usd": 0.80, "count": None},
-        {"code": "th", "flag": "🇹🇭", "name": "Thailand", "usd": 0.80, "count": None},
-        {"code": "bg", "flag": "🇧🇬", "name": "Bulgaria", "usd": 0.80, "count": None},
-        {"code": "sy", "flag": "🇸🇾", "name": "Syria", "usd": 0.80, "count": None},
-        {"code": "bw", "flag": "🇧🇼", "name": "Botswana", "usd": 0.80, "count": None},
-        {"code": "mu", "flag": "🇲🇺", "name": "Mauritius", "usd": 0.80, "count": None},
-        {"code": "bt", "flag": "🇧🇹", "name": "Bhutan", "usd": 0.80, "count": None},
-        {"code": "dj", "flag": "🇩🇯", "name": "Djibouti", "usd": 0.80, "count": None},
-        {"code": "gw", "flag": "🇬🇼", "name": "Guinea-Bissau", "usd": 0.80, "count": None},
-        {"code": "tt", "flag": "🇹🇹", "name": "Trinidad ve Tobago", "usd": 0.82, "count": None},
-        {"code": "mx", "flag": "🇲🇽", "name": "Mexico", "usd": 0.88, "count": None},
-        {"code": "ve", "flag": "🇻🇪", "name": "Venezuela", "usd": 0.88, "count": None},
-        {"code": "ee", "flag": "🇪🇪", "name": "Estonia", "usd": 0.90, "count": None},
-        {"code": "ar", "flag": "🇦🇷", "name": "Argentina", "usd": 0.90, "count": None},
-        {"code": "md", "flag": "🇲🇩", "name": "Moldova", "usd": 0.90, "count": None},
-        {"code": "gt", "flag": "🇬🇹", "name": "Guatemala", "usd": 0.90, "count": None},
-        {"code": "sk", "flag": "🇸🇰", "name": "Slovakia", "usd": 0.90, "count": None},
-        {"code": "gp", "flag": "🇬🇵", "name": "Guadeloupe", "usd": 0.90, "count": None},
-        {"code": "no", "flag": "🇳🇴", "name": "Norway", "usd": 0.90, "count": None},
-        {"code": "vc", "flag": "🇻🇨", "name": "Saint Vincent and the Grenadines", "usd": 0.90, "count": None},
-        {"code": "uy", "flag": "🇺🇾", "name": "Uruguay", "usd": 0.90, "count": None},
-    ]),
-    "sec7": ("🌍 7 - Bo‘lim ($0.90–$1.50 + UZB)", [
-        {"code": "ag", "flag": "🇦🇬", "name": "Antigua and Barbuda", "usd": 0.90, "count": None},
-        {"code": "tw", "flag": "🇹🇼", "name": "Taiwan", "usd": 0.92, "count": None},
-        {"code": "cd", "flag": "🇨🇩", "name": "Democratic Republic of the Congo", "usd": 0.92, "count": None},
-        {"code": "za", "flag": "🇿🇦", "name": "Güney Afrika", "usd": 0.96, "count": None},
-        {"code": "ye", "flag": "🇾🇪", "name": "Yemen", "usd": 1.00, "count": None},
-        {"code": "am", "flag": "🇦🇲", "name": "Armenia", "usd": 1.00, "count": None},
-        {"code": "ws", "flag": "🇼🇸", "name": "Samoa", "usd": 1.00, "count": None},
-        {"code": "iq", "flag": "🇮🇶", "name": "Iraq", "usd": 1.00, "count": None},
-        {"code": "pg", "flag": "🇵🇬", "name": "Papua New Guinea", "usd": 1.03, "count": None},
-        {"code": "mq", "flag": "🇲🇶", "name": "Martinique", "usd": 1.05, "count": None},
-        {"code": "kg", "flag": "🇰🇬", "name": "Kyrgyzstan", "usd": 1.06, "count": None},
-        {"code": "ge", "flag": "🇬🇪", "name": "Georgia", "usd": 1.06, "count": None},
-        {"code": "tj", "flag": "🇹🇯", "name": "Tajikistan", "usd": 1.06, "count": None},
-        {"code": "my", "flag": "🇲🇾", "name": "Malaysia", "usd": 1.11, "count": None},
-        {"code": "ro", "flag": "🇷🇴", "name": "Romania", "usd": 1.11, "count": None},
-        {"code": "jp", "flag": "🇯🇵", "name": "Japan", "usd": 1.11, "count": None},
-        {"code": "ba", "flag": "🇧🇦", "name": "Bosnia and Herzegovina", "usd": 1.13, "count": None},
-        {"code": "nl", "flag": "🇳🇱", "name": "Netherlands", "usd": 1.14, "count": None},
-        {"code": "kh", "flag": "🇰🇭", "name": "Cambodia", "usd": 1.14, "count": None},
-        {"code": "lt", "flag": "🇱🇹", "name": "Lithuania", "usd": 1.16, "count": None},
-        {"code": "sa", "flag": "🇸🇦", "name": "Saudi Arabia", "usd": 1.18, "count": None},
-        {"code": "pe", "flag": "🇵🇪", "name": "Peru", "usd": 1.18, "count": None},
-        {"code": "hk", "flag": "🇭🇰", "name": "Hong Kong", "usd": 1.20, "count": None},
-        {"code": "uz", "flag": "🇺🇿", "name": "Uzbekistan", "usd": 1.20, "count": None},
-        {"code": "tr", "flag": "🇹🇷", "name": "Türkiye", "usd": 1.28, "count": None},
-        {"code": "az", "flag": "🇦🇿", "name": "Azerbaijan", "usd": 1.30, "count": None},
-        {"code": "lv", "flag": "🇱🇻", "name": "Latvia", "usd": 1.30, "count": None},
-        {"code": "pt", "flag": "🇵🇹", "name": "Portugal", "usd": 1.30, "count": None},
-        {"code": "fi", "flag": "🇫🇮", "name": "Finland", "usd": 1.35, "count": None},
-        {"code": "at", "flag": "🇦🇹", "name": "Austria", "usd": 1.50, "count": None},
-    ]),
-}
-
-# 3 - Servis: HeroSMS (Telegram) — UZB qat'iy 8,000 so'm
+# 3 - Servis (HeroSMS) — UZB 8,000 so'm, dona skrinshtotdan
 HERO_TG_TOP10 = [
-    {"code": "cm", "flag": "🇨🇲", "name": "Cameroon", "price": 0.0195, "count": 16847},
-    {"code": "za", "flag": "🇿🇦", "name": "South Africa", "price": 0.03, "count": 19180},
-    {"code": "id", "flag": "🇮🇩", "name": "Indonesia", "price": 0.0318, "count": 64575},
-    {"code": "co", "flag": "🇨🇴", "name": "Colombia", "price": 0.0645, "count": 20267},
-    {"code": "ke", "flag": "🇰🇪", "name": "Kenya", "price": 0.0645, "count": 512448},
-    {"code": "il", "flag": "🇮🇱", "name": "Israel", "price": 0.09, "count": 52300},
-    {"code": "ca", "flag": "🇨🇦", "name": "Canada", "price": 0.1125, "count": 1576025},
-    {"code": "cl", "flag": "🇨🇱", "name": "Chile", "price": 0.1355, "count": 60874},
-    {"code": "ye", "flag": "🇾🇪", "name": "Yemen", "price": 0.15, "count": 17043},
-    {"code": "ma", "flag": "🇲🇦", "name": "Morocco", "price": 0.1594, "count": 15214},
+    {"code": "cm", "flag": "🇨🇲", "name": "Cameroon", "price": 0.0195, "count": "16,847"},
+    {"code": "za", "flag": "🇿🇦", "name": "South Africa", "price": 0.03, "count": "19,180"},
+    {"code": "id", "flag": "🇮🇩", "name": "Indonesia", "price": 0.0318, "count": "64,575"},
+    {"code": "co", "flag": "🇨🇴", "name": "Colombia", "price": 0.0645, "count": "20,267"},
+    {"code": "ke", "flag": "🇰🇪", "name": "Kenya", "price": 0.0645, "count": "512,448"},
+    {"code": "il", "flag": "🇮🇱", "name": "Israel", "price": 0.09, "count": "52,300"},
+    {"code": "ca", "flag": "🇨🇦", "name": "Canada", "price": 0.1125, "count": "1,576,025"},
+    {"code": "cl", "flag": "🇨🇱", "name": "Chile", "price": 0.1355, "count": "60,874"},
+    {"code": "ye", "flag": "🇾🇪", "name": "Yemen", "price": 0.15, "count": "17,043"},
+    {"code": "ma", "flag": "🇲🇦", "name": "Morocco", "price": 0.1594, "count": "15,214"},
 ]
-
-HERO_TG_SECTIONS = {
-    "top10": ("💸 Top 10 arzon davlatlar", HERO_TG_TOP10),
-    "sec1": ("🌍 1 - Bo‘lim (0.17–0.31)", [
-        {"code": "ph", "flag": "🇵🇭", "name": "Philippines", "price": 0.1725, "count": 30430},
-        {"code": "ug", "flag": "🇺🇬", "name": "Uganda", "price": 0.2082, "count": 9259},
-        {"code": "ci", "flag": "🇨🇮", "name": "Ivory Coast", "price": 0.2102, "count": 2176},
-        {"code": "cd", "flag": "🇨🇩", "name": "DR Congo", "price": 0.2102, "count": 1703},
-        {"code": "tj", "flag": "🇹🇯", "name": "Tajikistan", "price": 0.21, "count": 271057},
-        {"code": "eg", "flag": "🇪🇬", "name": "Egypt", "price": 0.2123, "count": 6330},
-        {"code": "bj", "flag": "🇧🇯", "name": "Benin", "price": 0.24, "count": 1017579},
-        {"code": "ng", "flag": "🇳🇬", "name": "Nigeria", "price": 0.2237, "count": 14402},
-        {"code": "ao", "flag": "🇦🇴", "name": "Angola", "price": 0.2236, "count": 125370},
-        {"code": "kw", "flag": "🇰🇼", "name": "Kuwait", "price": 0.2435, "count": 12750},
-        {"code": "om", "flag": "🇴🇲", "name": "Oman", "price": 0.25, "count": 4033},
-        {"code": "ml", "flag": "🇲🇱", "name": "Mali", "price": 0.252, "count": 2855},
-        {"code": "br", "flag": "🇧🇷", "name": "Brazil", "price": 0.2525, "count": 1159775},
-        {"code": "sd", "flag": "🇸🇩", "name": "Sudan", "price": 0.2593, "count": 10835},
-        {"code": "bd", "flag": "🇧🇩", "name": "Bangladesh", "price": 0.2648, "count": 123907},
-        {"code": "ht", "flag": "🇭🇹", "name": "Haiti", "price": 0.28, "count": 10259},
-        {"code": "mm", "flag": "🇲🇲", "name": "Myanmar", "price": 0.2922, "count": 29533},
-        {"code": "cn", "flag": "🇨🇳", "name": "China", "price": 0.3, "count": 64055},
-        {"code": "vn", "flag": "🇻🇳", "name": "Vietnam", "price": 0.3089, "count": 19775},
-        {"code": "pk", "flag": "🇵🇰", "name": "Pakistan", "price": 0.3118, "count": 594361},
-        {"code": "np", "flag": "🇳🇵", "name": "Nepal", "price": 0.312, "count": 33985},
-    ]),
-    "sec2": ("🌍 2 - Bo‘lim (0.31–0.44)", [
-        {"code": "qa", "flag": "🇶🇦", "name": "Qatar", "price": 0.3188, "count": 10617},
-        {"code": "us", "flag": "🇺🇸", "name": "USA", "price": 0.3199, "count": 810348},
-        {"code": "bo", "flag": "🇧🇴", "name": "Bolivia", "price": 0.3236, "count": 2052},
-        {"code": "ir", "flag": "🇮🇷", "name": "Iran", "price": 0.3383, "count": 5996},
-        {"code": "mg", "flag": "🇲🇬", "name": "Madagascar", "price": 0.34, "count": 20630},
-        {"code": "gb", "flag": "🇬🇧", "name": "United Kingdom", "price": 0.3471, "count": 127425},
-        {"code": "lr", "flag": "🇱🇷", "name": "Liberia", "price": 0.3569, "count": 62161},
-        {"code": "th", "flag": "🇹🇭", "name": "Thailand", "price": 0.3789, "count": 3788},
-        {"code": "uz", "flag": "🇺🇿", "name": "Uzbekistan", "price": 0.3918, "count": 2064025},
-        {"code": "ge", "flag": "🇬🇪", "name": "Georgia", "price": 0.4118, "count": 119537},
-        {"code": "md", "flag": "🇲🇩", "name": "Moldova", "price": 0.4118, "count": 227492},
-        {"code": "my", "flag": "🇲🇾", "name": "Malaysia", "price": 0.4144, "count": 106863},
-        {"code": "az", "flag": "🇦🇿", "name": "Azerbaijan", "price": 0.437, "count": 256853},
-        {"code": "it", "flag": "🇮🇹", "name": "Italy", "price": 0.45, "count": 587057},
-        {"code": "ar", "flag": "🇦🇷", "name": "Argentina", "price": 0.4695, "count": 86607},
-        {"code": "hk", "flag": "🇭🇰", "name": "Hong Kong", "price": 0.4706, "count": 12992},
-        {"code": "am", "flag": "🇦🇲", "name": "Armenia", "price": 0.4875, "count": 40975},
-        {"code": "kh", "flag": "🇰🇭", "name": "Cambodia", "price": 0.4753, "count": 99058},
-        {"code": "ie", "flag": "🇮🇪", "name": "Ireland", "price": 0.5, "count": 9579},
-        {"code": "sa", "flag": "🇸🇦", "name": "Saudi Arabia", "price": 0.5, "count": 5960},
-        {"code": "pe", "flag": "🇵🇪", "name": "Peru", "price": 0.5088, "count": 99862},
-    ]),
-    "sec3": ("🌍 3 - Bo‘lim (0.45–0.85)", [
-        {"code": "tm", "flag": "🇹🇲", "name": "Turkmenistan", "price": 0.4045, "count": 54110},
-        {"code": "jp", "flag": "🇯🇵", "name": "Japan", "price": 0.5296, "count": 104200},
-        {"code": "la", "flag": "🇱🇦", "name": "Laos", "price": 0.5313, "count": 2156},
-        {"code": "ba", "flag": "🇧🇦", "name": "Bosnia", "price": 0.5442, "count": 555412},
-        {"code": "pt", "flag": "🇵🇹", "name": "Portugal", "price": 0.61, "count": 154574},
-        {"code": "fi", "flag": "🇫🇮", "name": "Finland", "price": 0.6215, "count": 102405},
-        {"code": "in", "flag": "🇮🇳", "name": "India", "price": 0.65, "count": 10779},
-        {"code": "by", "flag": "🇧🇾", "name": "Belarus", "price": 0.6633, "count": 1075179},
-        {"code": "ro", "flag": "🇷🇴", "name": "Romania", "price": 0.7157, "count": 8712},
-        {"code": "si", "flag": "🇸🇮", "name": "Slovenia", "price": 0.75, "count": 280902},
-        {"code": "cz", "flag": "🇨🇿", "name": "Czech", "price": 0.7992, "count": 15134},
-        {"code": "gr", "flag": "🇬🇷", "name": "Greece", "price": 0.8824, "count": 124564},
-        {"code": "rs", "flag": "🇷🇸", "name": "Serbia", "price": 0.8236, "count": 555385},
-        {"code": "pl", "flag": "🇵🇱", "name": "Poland", "price": 0.8493, "count": 296485},
-        {"code": "mx", "flag": "🇲🇽", "name": "Mexico", "price": 0.4257, "count": 987652},
-        {"code": "ec", "flag": "🇪🇨", "name": "Ecuador", "price": 0.3, "count": 29695},
-        {"code": "nz", "flag": "🇳🇿", "name": "New Zealand", "price": 0.3, "count": 10177},
-        {"code": "dk", "flag": "🇩🇰", "name": "Denmark", "price": 1.0, "count": 5295},
-        {"code": "nl", "flag": "🇳🇱", "name": "Netherlands", "price": 1.0236, "count": 4097},
-        {"code": "de", "flag": "🇩🇪", "name": "Germany", "price": 1.0588, "count": 605894},
-        {"code": "fr", "flag": "🇫🇷", "name": "France", "price": 1.0937, "count": 23145},
-        {"code": "kz", "flag": "🇰🇿", "name": "Kazakhstan", "price": 1.103, "count": 12593},
-        {"code": "se", "flag": "🇸🇪", "name": "Sweden", "price": 1.1487, "count": 11957},
-        {"code": "hr", "flag": "🇭🇷", "name": "Croatia", "price": 1.1994, "count": 815387},
-        {"code": "es", "flag": "🇪🇸", "name": "Spain", "price": 1.1729, "count": 2877},
-    ]),
-    "sec4": ("🌍 4 - Bo‘lim (0.88–4.03+)", [
-        {"code": "ua", "flag": "🇺🇦", "name": "Ukraine", "price": 1.231, "count": 102716},
-        {"code": "au", "flag": "🇦🇺", "name": "Australia", "price": 1.6, "count": 108963},
-        {"code": "be", "flag": "🇧🇪", "name": "Belgium", "price": 1.5, "count": 438485},
-        {"code": "tr", "flag": "🇹🇷", "name": "Turkey", "price": 2.25, "count": 9636},
-        {"code": "lv", "flag": "🇱🇻", "name": "Latvia", "price": 2.5, "count": 2284},
-        {"code": "sg", "flag": "🇸🇬", "name": "Singapore", "price": 4.0306, "count": 99183},
-        {"code": "gr", "flag": "🇬🇷", "name": "Greece", "price": 0.8824, "count": 124564},
-        {"code": "pl", "flag": "🇵🇱", "name": "Poland", "price": 0.8493, "count": 296485},
-        {"code": "rs", "flag": "🇷🇸", "name": "Serbia", "price": 0.8236, "count": 555385},
-        {"code": "cz", "flag": "🇨🇿", "name": "Czech", "price": 0.7992, "count": 15134},
-    ]),
-}
+HERO_TG_ALL = [
+    {"code": "uz", "flag": "🇺🇿", "name": "Uzbekistan", "price": 0.3918, "count": "2,064,025"},
+    {"code": "ph", "flag": "🇵🇭", "name": "Philippines", "price": 0.1725, "count": "30,430"},
+    {"code": "us", "flag": "🇺🇸", "name": "USA", "price": 0.3199, "count": "810,348"},
+    {"code": "gb", "flag": "🇬🇧", "name": "United Kingdom", "price": 0.3471, "count": "127,425"},
+    {"code": "br", "flag": "🇧🇷", "name": "Brazil", "price": 0.2525, "count": "1,159,775"},
+    {"code": "de", "flag": "🇩🇪", "name": "Germany", "price": 1.0588, "count": "605,894"},
+    {"code": "kz", "flag": "🇰🇿", "name": "Kazakhstan", "price": 1.103, "count": "12,593"},
+    {"code": "tr", "flag": "🇹🇷", "name": "Turkey", "price": 2.25, "count": "9,636"},
+    {"code": "in", "flag": "🇮🇳", "name": "India", "price": 0.65, "count": "10,779"},
+    {"code": "jp", "flag": "🇯🇵", "name": "Japan", "price": 0.5296, "count": "104,200"},
+    {"code": "fr", "flag": "🇫🇷", "name": "France", "price": 1.0937, "count": "23,145"},
+    {"code": "es", "flag": "🇪🇸", "name": "Spain", "price": 1.1729, "count": "2,877"},
+    {"code": "ua", "flag": "🇺🇦", "name": "Ukraine", "price": 1.231, "count": "102,716"},
+    {"code": "sg", "flag": "🇸🇬", "name": "Singapore", "price": 4.0306, "count": "99,183"},
+]
+HERO_TG_SECTIONS = {"top10": ("Top 10 arzon davlatlar", HERO_TG_TOP10), **chunk_10(HERO_TG_ALL, "sec")}
 
 PUBG_UC_PACKS = {
     "60": ("60 UC", 12_000),
@@ -576,18 +345,8 @@ DB_PATH = os.environ.get("DB_PATH", "bot_data.db")
 
 def init_db() -> sqlite3.Connection:
     conn = sqlite3.connect(DB_PATH, check_same_thread=False)
-    conn.execute(
-        "CREATE TABLE IF NOT EXISTS balances (user_id INTEGER PRIMARY KEY, balance INTEGER NOT NULL DEFAULT 0)"
-    )
-    conn.execute(
-        """
-        CREATE TABLE IF NOT EXISTS admins (
-            user_id INTEGER PRIMARY KEY,
-            added_by INTEGER NOT NULL DEFAULT 0,
-            created_at INTEGER NOT NULL DEFAULT 0
-        )
-        """
-    )
+    conn.execute("CREATE TABLE IF NOT EXISTS balances (user_id INTEGER PRIMARY KEY, balance INTEGER NOT NULL DEFAULT 0)")
+    conn.execute("CREATE TABLE IF NOT EXISTS admins (user_id INTEGER PRIMARY KEY, added_by INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL DEFAULT 0)")
     conn.execute(
         """
         CREATE TABLE IF NOT EXISTS users (
@@ -606,9 +365,7 @@ def init_db() -> sqlite3.Connection:
     if "ref_bonus_paid" not in cols:
         conn.execute("ALTER TABLE users ADD COLUMN ref_bonus_paid INTEGER NOT NULL DEFAULT 0")
 
-    conn.execute(
-        "CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)"
-    )
+    conn.execute("CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
     conn.execute(
         """
         CREATE TABLE IF NOT EXISTS sms_orders (
@@ -660,32 +417,16 @@ def init_db() -> sqlite3.Connection:
         )
         """
     )
-    conn.execute(
-        "INSERT OR IGNORE INTO settings (key, value) VALUES ('banner', '✨ <b>Kenzo Smm</b> — tezkor servis boti')"
-    )
-    conn.execute(
-        "INSERT OR IGNORE INTO settings (key, value) VALUES ('theme_emoji', '✨')"
-    )
-    conn.execute(
-        "INSERT OR IGNORE INTO settings (key, value) VALUES ('sms_provider', 'vaksms')"
-    )
+    conn.execute("INSERT OR IGNORE INTO settings (key, value) VALUES ('banner', 'Kenzo Smm — tezkor servis boti')")
+    conn.execute("INSERT OR IGNORE INTO settings (key, value) VALUES ('theme_emoji', '✨')")
+    conn.execute("INSERT OR IGNORE INTO settings (key, value) VALUES ('sms_provider', 'vaksms')")
 
     now = int(time.time())
     if ADMIN_ID:
-        conn.execute(
-            "INSERT OR IGNORE INTO admins (user_id, added_by, created_at) VALUES (?, ?, ?)",
-            (ADMIN_ID, ADMIN_ID, now),
-        )
+        conn.execute("INSERT OR IGNORE INTO admins (user_id, added_by, created_at) VALUES (?, ?, ?)", (ADMIN_ID, ADMIN_ID, now))
     for uid, uname, fname, bal in SEED_USERS:
-        conn.execute(
-            "INSERT OR IGNORE INTO users (user_id, username, first_name, last_seen) VALUES (?, ?, ?, ?)",
-            (uid, uname, fname, now),
-        )
-        conn.execute(
-            "INSERT OR IGNORE INTO balances (user_id, balance) VALUES (?, ?)",
-            (uid, bal),
-        )
-
+        conn.execute("INSERT OR IGNORE INTO users (user_id, username, first_name, last_seen) VALUES (?, ?, ?, ?)", (uid, uname, fname, now))
+        conn.execute("INSERT OR IGNORE INTO balances (user_id, balance) VALUES (?, ?)", (uid, bal))
     conn.commit()
     return conn
 
@@ -702,17 +443,13 @@ def is_owner(user_id: int) -> bool:
 def is_admin(user_id: int) -> bool:
     if is_owner(user_id):
         return True
-    row = db.execute("SELECT 1 FROM admins WHERE user_id = ?", (user_id,)).fetchone()
-    return bool(row)
+    return bool(db.execute("SELECT 1 FROM admins WHERE user_id = ?", (user_id,)).fetchone())
 
 
 def add_admin_id(user_id: int, added_by: int) -> None:
     with db:
         db.execute(
-            """
-            INSERT INTO admins (user_id, added_by, created_at) VALUES (?, ?, ?)
-            ON CONFLICT(user_id) DO NOTHING
-            """,
+            "INSERT INTO admins (user_id, added_by, created_at) VALUES (?, ?, ?) ON CONFLICT(user_id) DO NOTHING",
             (user_id, added_by, int(time.time())),
         )
 
@@ -725,11 +462,6 @@ def remove_admin_id(user_id: int) -> bool:
         return cur.rowcount > 0
 
 
-def get_active_sms_provider() -> str:
-    val = get_setting("sms_provider", "vaksms").lower()
-    return val if val in ("vaksms", "herosms", "smstc") else "vaksms"
-
-
 def get_setting(key: str, default: str = "") -> str:
     row = db.execute("SELECT value FROM settings WHERE key = ?", (key,)).fetchone()
     return str(row[0]) if row else default
@@ -738,19 +470,14 @@ def get_setting(key: str, default: str = "") -> str:
 def set_setting(key: str, value: str) -> None:
     with db:
         db.execute(
-            """
-            INSERT INTO settings (key, value) VALUES (?, ?)
-            ON CONFLICT(key) DO UPDATE SET value = excluded.value
-            """,
+            "INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
             (key, value),
         )
 
 
-def ensure_admin_balance(user_id: int) -> None:
-    if is_owner(user_id):
-        current = get_balance(user_id)
-        if current < ADMIN_FLOOR_BALANCE:
-            set_balance(user_id, ADMIN_FLOOR_BALANCE)
+def get_active_sms_provider() -> str:
+    val = get_setting("sms_provider", "vaksms").lower()
+    return val if val in ("vaksms", "herosms", "smstc") else "vaksms"
 
 
 def get_balance(user_id: int) -> int:
@@ -763,33 +490,33 @@ def get_balance(user_id: int) -> int:
 
 
 def set_balance(user_id: int, amount: int) -> None:
-    final_amount = max(0, amount)
-    if is_owner(user_id) and final_amount < ADMIN_FLOOR_BALANCE:
-        final_amount = ADMIN_FLOOR_BALANCE
+    amt = max(0, amount)
+    if is_owner(user_id) and amt < ADMIN_FLOOR_BALANCE:
+        amt = ADMIN_FLOOR_BALANCE
     with db:
         db.execute(
-            """
-            INSERT INTO balances (user_id, balance) VALUES (?, ?)
-            ON CONFLICT(user_id) DO UPDATE SET balance = excluded.balance
-            """,
-            (user_id, final_amount),
+            "INSERT INTO balances (user_id, balance) VALUES (?, ?) ON CONFLICT(user_id) DO UPDATE SET balance = excluded.balance",
+            (user_id, amt),
         )
 
 
 def adjust_balance(user_id: int, delta: int) -> int:
-    new_bal = get_balance(user_id) + delta
-    set_balance(user_id, new_bal)
+    set_balance(user_id, get_balance(user_id) + delta)
     return get_balance(user_id)
+
+
+def ensure_admin_balance(user_id: int) -> None:
+    if is_owner(user_id) and get_balance(user_id) < ADMIN_FLOOR_BALANCE:
+        set_balance(user_id, ADMIN_FLOOR_BALANCE)
 
 
 def get_users_stats_since_baseline() -> tuple[int, int, int]:
     placeholders = ",".join("?" for _ in BASELINE_USER_IDS)
-    ids = list(BASELINE_USER_IDS)
     total_db = int(db.execute("SELECT COUNT(*) FROM users").fetchone()[0])
     new_count = int(
         db.execute(
             f"SELECT COUNT(*) FROM users WHERE user_id NOT IN ({placeholders})",
-            ids,
+            BASELINE_USER_IDS,
         ).fetchone()[0]
     )
     return len(BASELINE_USER_IDS), new_count, total_db
@@ -797,46 +524,35 @@ def get_users_stats_since_baseline() -> tuple[int, int, int]:
 
 def render_users_page(page: int = 0) -> tuple[str, InlineKeyboardMarkup | None]:
     placeholders = ",".join("?" for _ in BASELINE_USER_IDS)
-    ids = list(BASELINE_USER_IDS)
-    total_db = int(db.execute("SELECT COUNT(*) FROM users").fetchone()[0])
-    new_total = int(
-        db.execute(
-            f"SELECT COUNT(*) FROM users WHERE user_id NOT IN ({placeholders})",
-            ids,
-        ).fetchone()[0]
-    )
-    total_pages = max(1, math.ceil(new_total / USERS_PAGE_SIZE))
-    page = max(0, min(page, total_pages - 1))
-    offset = page * USERS_PAGE_SIZE
-
-    rows = db.execute(
-        f"""
-        SELECT user_id, username, first_name
-        FROM users
-        WHERE user_id NOT IN ({placeholders})
-        ORDER BY last_seen DESC
-        LIMIT ? OFFSET ?
-        """,
-        ids + [USERS_PAGE_SIZE, offset],
+    new_rows = db.execute(
+        f"SELECT user_id, username, first_name FROM users WHERE user_id NOT IN ({placeholders}) ORDER BY last_seen DESC",
+        BASELINE_USER_IDS,
     ).fetchall()
 
+    combined = []
+    for uid, uname, fname, _ in SEED_USERS:
+        combined.append((uid, uname or f"@{fname}", get_balance(uid), True))
+    for uid, uname, fname in new_rows:
+        combined.append((int(uid), uname or f"@{fname}", get_balance(int(uid)), False))
+
+    total = len(combined)
+    total_pages = max(1, math.ceil(total / USERS_PAGE_SIZE))
+    page = max(0, min(page, total_pages - 1))
+    chunk = combined[page * USERS_PAGE_SIZE : (page + 1) * USERS_PAGE_SIZE]
+
     lines = [
-        f"👥 <b>Yangi foydalanuvchilar (16 tadan keyin):</b> {new_total} (jami bazada: {total_db}) | sahifa {page + 1}/{total_pages}"
+        f"{tg_emoji('users', '👥')} <b>Foydalanuvchilar:</b> {total} (bazaviy: 16, yangi: {len(new_rows)}) | {page + 1}/{total_pages}"
     ]
-    if not rows:
-        lines.append("<i>Hozircha 16 ta bazaviy foydalanuvchidan keyin yangi user yo‘q.</i>")
-    for idx, (uid, uname, fname) in enumerate(rows, start=len(BASELINE_USER_IDS) + offset + 1):
-        bal = get_balance(int(uid))
-        handle = uname or (f"@{fname}" if fname else "yo‘q")
-        lines.append(f"{idx}. <code>{uid}</code> | {handle} — <b>{bal:,} so‘m</b>")
+    for idx, (uid, handle, bal, is_base) in enumerate(chunk, start=page * USERS_PAGE_SIZE + 1):
+        tag = " [baza]" if is_base else ""
+        lines.append(f"{idx}. <code>{uid}</code> | {handle} — <b>{bal:,} so‘m</b>{tag}")
 
     nav = []
     if page > 0:
         nav.append(InlineKeyboardButton("⬅️ Oldingi", callback_data=f"adm:users:{page - 1}"))
     if page + 1 < total_pages:
         nav.append(InlineKeyboardButton("Keyingi ➡️", callback_data=f"adm:users:{page + 1}"))
-    kb = InlineKeyboardMarkup([nav]) if nav else None
-    return "\n".join(lines), kb
+    return "\n".join(lines), InlineKeyboardMarkup([nav]) if nav else None
 
 
 def get_sms_price_for_provider(provider: str, srv: str, country: str, base_price: float = 0.0) -> int:
@@ -902,9 +618,9 @@ def admin_menu_kb() -> InlineKeyboardMarkup:
         ],
         [InlineKeyboardButton("💼 Sayt balanslari", callback_data="adm:balances")],
         [
-            InlineKeyboardButton(f"{'✅ ' if prov == 'vaksms' else ''}Vak-SMS", callback_data="adm:sms:vaksms"),
-            InlineKeyboardButton(f"{'✅ ' if prov == 'herosms' else ''}HeroSMS", callback_data="adm:sms:herosms"),
-            InlineKeyboardButton(f"{'✅ ' if prov == 'smstc' else ''}SMS.TC", callback_data="adm:sms:smstc"),
+            InlineKeyboardButton(f"{'✅ ' if prov == 'vaksms' else ''}1 - Servis", callback_data="adm:sms:vaksms"),
+            InlineKeyboardButton(f"{'✅ ' if prov == 'smstc' else ''}2 - Servis", callback_data="adm:sms:smstc"),
+            InlineKeyboardButton(f"{'✅ ' if prov == 'herosms' else ''}3 - Servis", callback_data="adm:sms:herosms"),
         ],
         [InlineKeyboardButton("⬅️ Yopish", callback_data="close_menu")],
     ])
@@ -953,9 +669,9 @@ def sms_services_kb() -> InlineKeyboardMarkup:
 
 def sms_tg_servers_kb() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup([
-        [InlineKeyboardButton("1 - Servis (Vak-SMS)", callback_data="sms_tg_srv:1")],
-        [InlineKeyboardButton("2 - Servis (SMS.TC)", callback_data="sms_tg_srv:2")],
-        [InlineKeyboardButton("3 - Servis (HeroSMS)", callback_data="sms_tg_srv:3")],
+        [InlineKeyboardButton("1 - Servis", callback_data="sms_tg_srv:1")],
+        [InlineKeyboardButton("2 - Servis", callback_data="sms_tg_srv:2")],
+        [InlineKeyboardButton("3 - Servis", callback_data="sms_tg_srv:3")],
         [InlineKeyboardButton("⬅️ Orqaga", callback_data="sms_back")],
     ])
 
@@ -963,11 +679,7 @@ def sms_tg_servers_kb() -> InlineKeyboardMarkup:
 def sms_tg_vak_kb() -> InlineKeyboardMarkup:
     rows = []
     for it in VAK_TG_SERVICES:
-        price = (
-            UZB_FIXED_SMS_PRICE
-            if it["code"] == "uz"
-            else usd_to_uzs_final(it["usd"])
-        )
+        price = UZB_FIXED_SMS_PRICE if it["code"] == "uz" else usd_to_uzs_final(it["usd"])
         rows.append([
             InlineKeyboardButton(
                 f"{it['flag']} {it['name']} — {price:,} so‘m -|- {it['count']} dona",
@@ -978,60 +690,33 @@ def sms_tg_vak_kb() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(rows)
 
 
-def sms_tg_smstc_sections_kb() -> InlineKeyboardMarkup:
-    rows = [
-        [InlineKeyboardButton("💸 Top 10 arzon davlatlar", callback_data="sms_tg2_sec:top10")],
-        [InlineKeyboardButton("🌍 1 - Bo‘lim ($0.40–$0.45)", callback_data="sms_tg2_sec:sec1")],
-        [InlineKeyboardButton("🌍 2 - Bo‘lim ($0.46–$0.52)", callback_data="sms_tg2_sec:sec2")],
-        [InlineKeyboardButton("🌍 3 - Bo‘lim ($0.56–$0.60)", callback_data="sms_tg2_sec:sec3")],
-        [InlineKeyboardButton("🌍 4 - Bo‘lim ($0.61–$0.66+)", callback_data="sms_tg2_sec:sec4")],
-        [InlineKeyboardButton("🌍 5 - Bo‘lim ($0.66–$0.73)", callback_data="sms_tg2_sec:sec5")],
-        [InlineKeyboardButton("🌍 6 - Bo‘lim ($0.76–$0.90)", callback_data="sms_tg2_sec:sec6")],
-        [InlineKeyboardButton("🌍 7 - Bo‘lim ($0.90–$1.50 + UZB)", callback_data="sms_tg2_sec:sec7")],
-        [InlineKeyboardButton("⬅️ Orqaga", callback_data="sms_srv:tg")],
-    ]
+def sms_sections_kb(sections: dict[str, tuple[str, list[dict]]], cb_prefix: str, back_cb: str) -> InlineKeyboardMarkup:
+    rows = [[InlineKeyboardButton(title, callback_data=f"{cb_prefix}:{key}")] for key, (title, _) in sections.items()]
+    rows.append([InlineKeyboardButton("⬅️ Orqaga", callback_data=back_cb)])
     return InlineKeyboardMarkup(rows)
 
 
-def sms_tg_smstc_items_kb(sec_key: str) -> InlineKeyboardMarkup:
-    _, items = SMSTC_TG_SECTIONS.get(sec_key, ("", []))
+def sms_section_items_kb(
+    sections: dict[str, tuple[str, list[dict]]],
+    sec_key: str,
+    buy_prefix: str,
+    back_cb: str,
+    provider: str,
+) -> InlineKeyboardMarkup:
+    _, items = sections.get(sec_key, ("", []))
     rows = []
     for idx, it in enumerate(items):
-        price = usd_to_uzs_final(it["usd"])
-        cnt_txt = f"{it['count']:,} dona" if it.get("count") is not None else "zaxira"
+        if provider == "smstc":
+            price = usd_to_uzs_final(it["usd"])
+        else:
+            price = UZB_FIXED_SMS_PRICE if it["code"] == "uz" else usd_to_uzs_final(it["price"])
         rows.append([
             InlineKeyboardButton(
-                f"{it['flag']} {it['name']} — {price:,} so‘m -|- {cnt_txt}",
-                callback_data=f"sms_tg2_buy:{sec_key}:{idx}",
+                f"{it['flag']} {it['name']} — {price:,} so‘m -|- {it['count']} dona",
+                callback_data=f"{buy_prefix}:{sec_key}:{idx}",
             )
         ])
-    rows.append([InlineKeyboardButton("⬅️ Bo‘limlar", callback_data="sms_tg_srv:2")])
-    return InlineKeyboardMarkup(rows)
-
-
-def sms_tg_hero_sections_kb() -> InlineKeyboardMarkup:
-    return InlineKeyboardMarkup([
-        [InlineKeyboardButton("💸 Top 10 arzon davlatlar", callback_data="sms_tg3_sec:top10")],
-        [InlineKeyboardButton("🌍 1 - Bo‘lim (0.17–0.31)", callback_data="sms_tg3_sec:sec1")],
-        [InlineKeyboardButton("🌍 2 - Bo‘lim (0.31–0.44)", callback_data="sms_tg3_sec:sec2")],
-        [InlineKeyboardButton("🌍 3 - Bo‘lim (0.45–0.85)", callback_data="sms_tg3_sec:sec3")],
-        [InlineKeyboardButton("🌍 4 - Bo‘lim (0.88–4.03+)", callback_data="sms_tg3_sec:sec4")],
-        [InlineKeyboardButton("⬅️ Orqaga", callback_data="sms_srv:tg")],
-    ])
-
-
-def sms_tg_hero_items_kb(sec_key: str) -> InlineKeyboardMarkup:
-    _, items = HERO_TG_SECTIONS.get(sec_key, ("", []))
-    rows = []
-    for idx, it in enumerate(items):
-        price = UZB_FIXED_SMS_PRICE if it["code"] == "uz" else usd_to_uzs_final(it["price"])
-        rows.append([
-            InlineKeyboardButton(
-                f"{it['flag']} {it['name']} — {price:,} so‘m -|- {it['count']:,} dona",
-                callback_data=f"sms_tg3_buy:{sec_key}:{idx}",
-            )
-        ])
-    rows.append([InlineKeyboardButton("⬅️ Bo‘limlar", callback_data="sms_tg_srv:3")])
+    rows.append([InlineKeyboardButton("⬅️ Bo‘limlar", callback_data=back_cb)])
     return InlineKeyboardMarkup(rows)
 
 
@@ -1123,7 +808,7 @@ async def is_subscribed(bot, user_id: int) -> bool:
 
 async def send_sub_prompt(update: Update) -> None:
     text = (
-        f"❗️ Botdan foydalanish uchun avval {REQUIRED_CHAT} guruhiga a’zo bo‘ling.\n\n"
+        f"{tg_emoji('warn', '❗️')} Botdan foydalanish uchun avval {REQUIRED_CHAT} guruhiga a’zo bo‘ling.\n\n"
         "Guruhga qo‘shilgach, <b>«✅ Tekshirish»</b> tugmasini bosing:"
     )
     if update.callback_query:
@@ -1187,7 +872,7 @@ async def claim_referral_bonus_if_eligible(bot, user_id: int) -> None:
     try:
         await bot.send_message(
             ref_id,
-            f"🎁 Yangi referal tasdiqlandi! Balansingizga <b>+{REF_BONUS_UZS:,} so‘m</b> bonus qo‘shildi.",
+            f"{tg_emoji('gift', '🎁')} Yangi referal tasdiqlandi! Balansingizga <b>+{REF_BONUS_UZS:,} so‘m</b> bonus qo‘shildi.",
             parse_mode="HTML",
         )
     except Exception:
@@ -1315,11 +1000,17 @@ def mark_payment_paid(invoice_id: str, ext_id: str | None = None) -> tuple[bool,
         uid, amt, status = int(row[0]), int(row[1]), str(row[2])
         if status == "PAID" or amt <= 0:
             return False, uid, amt
-        cur = db.execute("UPDATE payments SET status = 'PAID', paid_at = ? WHERE invoice_id = ? AND status = 'PENDING'", (int(time.time()), invoice_id))
+        cur = db.execute(
+            "UPDATE payments SET status = 'PAID', paid_at = ? WHERE invoice_id = ? AND status = 'PENDING'",
+            (int(time.time()), invoice_id),
+        )
         if cur.rowcount == 0:
             return False, uid, amt
         if ext_id:
-            db.execute("INSERT OR IGNORE INTO paid_external_ids (ext_id, invoice_id, paid_at) VALUES (?, ?, ?)", (ext_id, invoice_id, int(time.time())))
+            db.execute(
+                "INSERT OR IGNORE INTO paid_external_ids (ext_id, invoice_id, paid_at) VALUES (?, ?, ?)",
+                (ext_id, invoice_id, int(time.time())),
+            )
         db.execute(
             """
             INSERT INTO balances (user_id, balance) VALUES (?, ?)
@@ -1474,21 +1165,21 @@ async def fetch_provider_balances() -> list[str]:
 
     if VAKSMS_API_KEY:
         res = await vak_get("getBalance", {})
-        lines.append(f"• Vak-SMS: <b>{res['balance']}</b>" if "balance" in res else f"• Vak-SMS: <code>{res}</code>")
+        lines.append(f"• 1 - Servis: <b>{res['balance']}</b>" if "balance" in res else f"• 1 - Servis: <code>{res}</code>")
     else:
-        lines.append("• Vak-SMS: <i>kalit yo‘q</i>")
-
-    if HEROSMS_API_KEY:
-        res = await hero_request({"action": "getBalance"})
-        lines.append(f"• HeroSMS: <b>{res.split(':', 1)[1]}</b>" if res.startswith("ACCESS_BALANCE:") else f"• HeroSMS: <code>{res}</code>")
-    else:
-        lines.append("• HeroSMS: <i>kalit yo‘q</i>")
+        lines.append("• 1 - Servis: <i>kalit yo‘q</i>")
 
     if SMSTC_API_KEY:
         res = await smstc_request({"action": "getBalance"})
-        lines.append(f"• SMS.TC: <b>{res.split(':', 1)[1]}</b>" if res.startswith("ACCESS_BALANCE:") else f"• SMS.TC: <code>{res}</code>")
+        lines.append(f"• 2 - Servis: <b>{res.split(':', 1)[1]}</b>" if res.startswith("ACCESS_BALANCE:") else f"• 2 - Servis: <code>{res}</code>")
     else:
-        lines.append("• SMS.TC: <i>kalit yo‘q</i>")
+        lines.append("• 2 - Servis: <i>kalit yo‘q</i>")
+
+    if HEROSMS_API_KEY:
+        res = await hero_request({"action": "getBalance"})
+        lines.append(f"• 3 - Servis: <b>{res.split(':', 1)[1]}</b>" if res.startswith("ACCESS_BALANCE:") else f"• 3 - Servis: <code>{res}</code>")
+    else:
+        lines.append("• 3 - Servis: <i>kalit yo‘q</i>")
     return lines
 
 
@@ -1541,9 +1232,11 @@ async def smm_create_order(service_id: str, link: str, quantity: int) -> dict:
 async def send_welcome(target_msg, user) -> None:
     ensure_admin_balance(user.id)
     bal = get_balance(user.id)
-    banner = get_setting("banner", "✨ <b>Kenzo Smm</b> — tezkor servis boti")
+    banner = get_setting("banner", "Kenzo Smm — tezkor servis boti")
     await target_msg.reply_text(
-        f"{banner}\n👤 {user.first_name} | 🆔 <code>{user.id}</code>\n💰 Balans: <b>{bal:,} so‘m</b>\n\nKerakli bo‘limni tanlang:",
+        f"{tg_emoji('sparkle', '✨')} <b>{banner}</b>\n"
+        f"👤 {user.first_name} | 🆔 <code>{user.id}</code>\n"
+        f"{tg_emoji('money', '💰')} Balans: <b>{bal:,} so‘m</b>\n\nKerakli bo‘limni tanlang:",
         parse_mode="HTML",
         reply_markup=main_menu(user.id),
     )
@@ -1570,7 +1263,7 @@ async def admin_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     ensure_admin_balance(uid)
     _, new_users, total_db = get_users_stats_since_baseline()
     await update.message.reply_text(
-        "👨‍💻 <b>Admin panel (@kenzosmmbot)</b>\n"
+        f"{tg_emoji('crown', '👨‍💻')} <b>Admin panel (@kenzosmmbot)</b>\n"
         f"• Bosh admin: <b>{ADMIN_USERNAME}</b>\n"
         f"• Faol SMS server: <b>{get_active_sms_provider().upper()}</b>\n"
         f"• Bazaviy userlar: <b>16</b> | Yangi: <b>{new_users}</b> | Jami: <b>{total_db}</b>",
@@ -1583,7 +1276,7 @@ async def addbal_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None
     if not is_admin(update.effective_user.id) or len(context.args) != 2:
         return
     new_bal = adjust_balance(int(context.args[0]), int(context.args[1]))
-    await update.message.reply_text(f"✅ Yangi balans: <b>{new_bal:,} so‘m</b>", parse_mode="HTML")
+    await update.message.reply_text(f"{tg_emoji('ok', '✅')} Yangi balans: <b>{new_bal:,} so‘m</b>", parse_mode="HTML")
 
 
 async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -1604,27 +1297,27 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
         context.user_data.pop("admin_step", None)
         parts = msg.split()
         if len(parts) != 2 or not parts[0].isdigit() or not parts[1].lstrip("-").isdigit():
-            await update.message.reply_text("⚠️ Format: <code>user_id summa</code>", parse_mode="HTML")
+            await update.message.reply_text(f"{tg_emoji('warn', '⚠️')} Format: <code>user_id summa</code>", parse_mode="HTML")
             return
         uid, amt = int(parts[0]), int(parts[1])
         delta = abs(amt) if admin_step == "addbal" else -abs(amt)
         new_bal = adjust_balance(uid, delta)
-        await update.message.reply_text(f"✅ <code>{uid}</code> -> <b>{new_bal:,} so‘m</b>", parse_mode="HTML")
+        await update.message.reply_text(f"{tg_emoji('ok', '✅')} <code>{uid}</code> -> <b>{new_bal:,} so‘m</b>", parse_mode="HTML")
         return
 
     if is_admin(user.id) and admin_step == "add_admin":
         context.user_data.pop("admin_step", None)
         if not msg.isdigit():
-            await update.message.reply_text("⚠️ Raqamli ID yuboring.")
+            await update.message.reply_text(f"{tg_emoji('warn', '⚠️')} Raqamli ID yuboring.", parse_mode="HTML")
             return
         add_admin_id(int(msg), user.id)
-        await update.message.reply_text(f"✅ Admin qo‘shildi: <code>{msg}</code>", parse_mode="HTML")
+        await update.message.reply_text(f"{tg_emoji('ok', '✅')} Admin qo‘shildi: <code>{msg}</code>", parse_mode="HTML")
         return
 
     if is_admin(user.id) and admin_step == "del_admin":
         context.user_data.pop("admin_step", None)
         if not msg.isdigit():
-            await update.message.reply_text("⚠️ Raqamli ID yuboring.")
+            await update.message.reply_text(f"{tg_emoji('warn', '⚠️')} Raqamli ID yuboring.", parse_mode="HTML")
             return
         ok = remove_admin_id(int(msg))
         await update.message.reply_text("🗑 Admin olib tashlandi." if ok else "⚠️ Bosh adminni olib bo‘lmaydi.")
@@ -1633,7 +1326,7 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
     if is_admin(user.id) and admin_step == "banner":
         context.user_data.pop("admin_step", None)
         set_setting("banner", msg)
-        await update.message.reply_text("✅ Banner saqlandi.")
+        await update.message.reply_text(f"{tg_emoji('ok', '✅')} Banner saqlandi.", parse_mode="HTML")
         return
 
     if is_admin(user.id) and admin_step == "broadcast":
@@ -1651,30 +1344,37 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
 
     if context.user_data.get("pay_step") == "amount":
         if not msg.isdigit() or int(msg) < CHECKOUT_MIN_AMOUNT:
-            await update.message.reply_text(f"⚠️ Kamida <b>{CHECKOUT_MIN_AMOUNT:,} so‘m</b>.", parse_mode="HTML")
+            await update.message.reply_text(f"{tg_emoji('warn', '⚠️')} Kamida <b>{CHECKOUT_MIN_AMOUNT:,} so‘m</b>.", parse_mode="HTML")
             return
         amount = int(msg)
         context.user_data.pop("pay_step", None)
-        inv_id, pay_url, info, pay_via = await checkout_create_invoice(user.id, amount)
+        inv_id, pay_url, info, _ = await checkout_create_invoice(user.id, amount)
         if not inv_id and info != "WEBHOOK_ONLY":
-            await update.message.reply_text(f"⚠️ Xato: <code>{info}</code>", parse_mode="HTML")
+            await update.message.reply_text(f"{tg_emoji('warn', '⚠️')} Xato: <code>{info}</code>", parse_mode="HTML")
             return
         with db:
-            db.execute("INSERT OR IGNORE INTO payments (invoice_id, user_id, amount, status, created_at) VALUES (?, ?, ?, 'PENDING', ?)", (inv_id, user.id, amount, int(time.time())))
+            db.execute(
+                "INSERT OR IGNORE INTO payments (invoice_id, user_id, amount, status, created_at) VALUES (?, ?, ?, 'PENDING', ?)",
+                (inv_id, user.id, amount, int(time.time())),
+            )
         kb_rows = []
         if pay_url:
             kb_rows.append([InlineKeyboardButton("🌐 To‘lov sahifasi", url=pay_url)])
         if inv_id and CHECKOUT_API_KEY:
             kb_rows.append([InlineKeyboardButton("🔄 Tekshirish", callback_data=f"pay_chk:{inv_id}")])
         kb_rows.append([InlineKeyboardButton("⬅️ Yopish", callback_data="close_menu")])
-        await update.message.reply_text(f"💳 ID: <code>{inv_id}</code> | <b>{amount:,} so‘m</b>", parse_mode="HTML", reply_markup=InlineKeyboardMarkup(kb_rows))
+        await update.message.reply_text(
+            f"{tg_emoji('card', '💳')} ID: <code>{inv_id}</code> | <b>{amount:,} so‘m</b>",
+            parse_mode="HTML",
+            reply_markup=InlineKeyboardMarkup(kb_rows),
+        )
         return
 
     if context.user_data.get("pubg_step") == "player_id":
         pack_key = context.user_data.pop("pubg_pack", "")
         context.user_data.pop("pubg_step", None)
         if not msg.isdigit() or len(msg) < 6:
-            await update.message.reply_text("⚠️ To‘g‘ri Player ID yuboring.")
+            await update.message.reply_text(f"{tg_emoji('warn', '⚠️')} To‘g‘ri Player ID yuboring.", parse_mode="HTML")
             return
         pack_name, price = PUBG_UC_PACKS[pack_key]
         bal = get_balance(user.id)
@@ -1688,12 +1388,12 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
                 (user.id, pack_key, pack_name, msg, price, int(time.time())),
             )
             oid = cur.lastrowid
-        await update.message.reply_text(f"✅ PUBG UC #{oid} qabul qilindi ({pack_name}).")
+        await update.message.reply_text(f"{tg_emoji('ok', '✅')} PUBG UC #{oid} qabul qilindi ({pack_name}).", parse_mode="HTML")
         if ADMIN_ID:
             try:
                 await context.bot.send_message(
                     ADMIN_ID,
-                    f"🎮 PUBG UC #{oid} | User <code>{user.id}</code> | {pack_name} | ID <code>{msg}</code>",
+                    f"{tg_emoji('gamepad', '🎮')} PUBG UC #{oid} | User <code>{user.id}</code> | {pack_name} | ID <code>{msg}</code>",
                     parse_mode="HTML",
                     reply_markup=InlineKeyboardMarkup([[
                         InlineKeyboardButton("✅ Tushirildi", callback_data=f"pubg_done:{oid}"),
@@ -1712,7 +1412,7 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
 
     if context.user_data.get("sp_step") in ("qty_each", "qty_1k"):
         if not msg.isdigit() or int(msg) < 1:
-            await update.message.reply_text("⚠️ Musbat son kiriting.")
+            await update.message.reply_text(f"{tg_emoji('warn', '⚠️')} Musbat son kiriting.", parse_mode="HTML")
             return
         qty = int(msg)
         step = context.user_data.pop("sp_step", "")
@@ -1727,12 +1427,12 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
             return
         res = await smm_create_order(svc_id, link, qty)
         if "error" in res:
-            await update.message.reply_text(f"⚠️ Xato: <code>{res['error']}</code>", parse_mode="HTML")
+            await update.message.reply_text(f"{tg_emoji('warn', '⚠️')} Xato: <code>{res['error']}</code>", parse_mode="HTML")
             return
         set_balance(user.id, bal - cost)
         oid = res.get("order", "N/A")
         orders.setdefault(user.id, []).append(f"#{oid} | {svc_name} | {qty} | -{cost:,}")
-        await update.message.reply_text(f"✅ Buyurtma #{oid} yuborildi! Yechildi: <b>{cost:,} so‘m</b>", parse_mode="HTML")
+        await update.message.reply_text(f"{tg_emoji('ok', '✅')} Buyurtma #{oid} yuborildi! Yechildi: <b>{cost:,} so‘m</b>", parse_mode="HTML")
         return
 
     if context.user_data.get("smm_step") == "link":
@@ -1743,7 +1443,7 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
 
     if context.user_data.get("smm_step") == "qty":
         if not msg.isdigit() or int(msg) < 10:
-            await update.message.reply_text("⚠️ Kamida 10 kiriting.")
+            await update.message.reply_text(f"{tg_emoji('warn', '⚠️')} Kamida 10 kiriting.", parse_mode="HTML")
             return
         qty = int(msg)
         svc_id = str(context.user_data.get("smm_svc_id", ""))
@@ -1758,46 +1458,52 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
             return
         res = await smm_create_order(svc_id, link, qty)
         if "error" in res:
-            await update.message.reply_text(f"⚠️ Xato: <code>{res['error']}</code>", parse_mode="HTML")
+            await update.message.reply_text(f"{tg_emoji('warn', '⚠️')} Xato: <code>{res['error']}</code>", parse_mode="HTML")
             return
         set_balance(user.id, bal - cost)
         oid = res.get("order", "N/A")
         orders.setdefault(user.id, []).append(f"#{oid} | {svc_name} | {qty} | -{cost:,}")
-        await update.message.reply_text(f"✅ Buyurtma #{oid} yuborildi! Yechildi: <b>{cost:,} so‘m</b>", parse_mode="HTML")
+        await update.message.reply_text(f"{tg_emoji('ok', '✅')} Buyurtma #{oid} yuborildi! Yechildi: <b>{cost:,} so‘m</b>", parse_mode="HTML")
         return
 
     if msg == "👑 Admin boshqaruvi" and is_admin(user.id):
-        await update.message.reply_text("👑 <b>Admin boshqaruvi</b>", parse_mode="HTML", reply_markup=admin_menu_kb())
+        await update.message.reply_text(f"{tg_emoji('crown', '👑')} <b>Admin boshqaruvi</b>", parse_mode="HTML", reply_markup=admin_menu_kb())
     elif msg == "👥 Foydalanuvchilar" and is_admin(user.id):
         text, kb = render_users_page(0)
         await update.message.reply_text(text, parse_mode="HTML", reply_markup=kb)
     elif msg == "🎨 Dizayn" and is_admin(user.id):
-        await update.message.reply_text(f"🎨 Banner: {get_setting('banner', '')}", parse_mode="HTML", reply_markup=design_menu_kb())
+        await update.message.reply_text(f"{tg_emoji('palette', '🎨')} Banner: {get_setting('banner', '')}", parse_mode="HTML", reply_markup=design_menu_kb())
     elif msg == "🔥 Nakrutka (SMM)":
-        await update.message.reply_text("🔥 Platformani tanlang:", reply_markup=smm_platforms_kb())
+        await update.message.reply_text(f"{tg_emoji('fire', '🔥')} Platformani tanlang:", parse_mode="HTML", reply_markup=smm_platforms_kb())
     elif msg == "📱 Virtual nomer":
-        await update.message.reply_text("📱 Servisni tanlang:", reply_markup=sms_services_kb())
+        await update.message.reply_text(f"{tg_emoji('phone', '📱')} Servisni tanlang:", parse_mode="HTML", reply_markup=sms_services_kb())
     elif msg == "⭐️ Stars va Premium":
-        await update.message.reply_text("⭐️ Bo‘limni tanlang:", reply_markup=sp_main_kb())
+        await update.message.reply_text(f"{tg_emoji('star', '⭐️')} Bo‘limni tanlang:", parse_mode="HTML", reply_markup=sp_main_kb())
     elif msg == "🎮 PUBG UC":
-        await update.message.reply_text("🎮 Paketni tanlang:", reply_markup=pubg_packs_kb())
+        await update.message.reply_text(f"{tg_emoji('gamepad', '🎮')} Paketni tanlang:", parse_mode="HTML", reply_markup=pubg_packs_kb())
     elif msg == "💰 Balans":
-        await update.message.reply_text(f"💰 Balans: <b>{get_balance(user.id):,} so‘m</b>", parse_mode="HTML")
+        await update.message.reply_text(f"{tg_emoji('money', '💰')} Balans: <b>{get_balance(user.id):,} so‘m</b>", parse_mode="HTML")
     elif msg == "💳 Balansni to‘ldirish":
-        await update.message.reply_text(f"💳 Admin: {ADMIN_USERNAME}", reply_markup=topup_kb())
+        await update.message.reply_text(f"{tg_emoji('card', '💳')} Admin: {ADMIN_USERNAME}", parse_mode="HTML", reply_markup=topup_kb())
     elif msg == "🎁 Referal":
         bot_username = (await context.bot.get_me()).username or ""
         invited, earned = get_referral_stats(user.id)
-        await update.message.reply_text(f"🎁 Taklif: <b>{invited}</b> | Topilgan: <b>{earned:,} so‘m</b>\n<code>https://t.me/{bot_username}?start=ref_{user.id}</code>", parse_mode="HTML")
+        await update.message.reply_text(
+            f"{tg_emoji('gift', '🎁')} Taklif: <b>{invited}</b> | Topilgan: <b>{earned:,} so‘m</b>\n<code>https://t.me/{bot_username}?start=ref_{user.id}</code>",
+            parse_mode="HTML",
+        )
     elif msg == "📦 Buyurtmalarim":
-        sms_rows = db.execute("SELECT service, phone, charged_cost, status FROM sms_orders WHERE user_id = ? ORDER BY id DESC LIMIT 5", (user.id,)).fetchall()
-        lines = [f"• 📱 {s.upper()} <code>{p}</code> ({c:,} so‘m, {st})" for s, p, c, st in sms_rows]
+        sms_rows = db.execute(
+            "SELECT service, phone, charged_cost, status FROM sms_orders WHERE user_id = ? ORDER BY id DESC LIMIT 5",
+            (user.id,),
+        ).fetchall()
+        lines = [f"• {tg_emoji('phone', '📱')} {s.upper()} <code>{p}</code> ({c:,} so‘m, {st})" for s, p, c, st in sms_rows]
         lines.extend(f"• {x}" for x in orders.get(user.id, [])[-5:])
-        await update.message.reply_text("📦 Bo‘sh." if not lines else "\n".join(lines), parse_mode="HTML")
+        await update.message.reply_text(f"{tg_emoji('box', '📦')} Bo‘sh." if not lines else "\n".join(lines), parse_mode="HTML")
     elif msg == "📘 Qo‘llanma":
-        await update.message.reply_text("📘 Qo‘llanma", reply_markup=guide_kb())
+        await update.message.reply_text(f"{tg_emoji('book', '📘')} Qo‘llanma", parse_mode="HTML", reply_markup=guide_kb())
     elif msg == "⚙️ Sozlamalar / Yordam":
-        await update.message.reply_text(f"👨‍💻 Admin: {ADMIN_USERNAME}")
+        await update.message.reply_text(f"{tg_emoji('gear', '⚙️')} Admin: {ADMIN_USERNAME}", parse_mode="HTML")
 
 
 async def handle_callbacks(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -1924,27 +1630,39 @@ async def handle_callbacks(update: Update, context: ContextTypes.DEFAULT_TYPE) -
         })
         await query.edit_message_text(f"{item['name']}\n<code>@username</code> yoki havola yuboring:", parse_mode="HTML")
     elif data == "sms_back":
-        await query.edit_message_text("📱 Servisni tanlang:", reply_markup=sms_services_kb())
+        await query.edit_message_text(f"{tg_emoji('phone', '📱')} Servisni tanlang:", parse_mode="HTML", reply_markup=sms_services_kb())
     elif data == "sms_srv:tg":
-        await query.edit_message_text("📱 <b>Telegram Virtual Nomer</b>\nServisni tanlang:", parse_mode="HTML", reply_markup=sms_tg_servers_kb())
+        await query.edit_message_text(f"{tg_emoji('phone', '📱')} <b>Telegram</b>\nServisni tanlang:", parse_mode="HTML", reply_markup=sms_tg_servers_kb())
     elif data == "sms_tg_srv:1":
-        await query.edit_message_text(
-            "📱 <b>1 - Servis (Vak-SMS)</b>\n⚠️ <i>Eslatma: Sizga kod yuborilgandan keyin nomerni bekor qilib bo‘lmaydi.</i>",
-            parse_mode="HTML",
-            reply_markup=sms_tg_vak_kb(),
-        )
+        await query.edit_message_text(f"{tg_emoji('phone', '📱')} <b>1 - Servis</b>", parse_mode="HTML", reply_markup=sms_tg_vak_kb())
     elif data == "sms_tg_srv:2":
-        await query.edit_message_text("📱 <b>2 - Servis (SMS.TC)</b>\nBo‘limni tanlang:", parse_mode="HTML", reply_markup=sms_tg_smstc_sections_kb())
+        await query.edit_message_text(
+            f"{tg_emoji('phone', '📱')} <b>2 - Servis</b>",
+            parse_mode="HTML",
+            reply_markup=sms_sections_kb(SMSTC_TG_SECTIONS, "sms_tg2_sec", "sms_srv:tg"),
+        )
     elif data == "sms_tg_srv:3":
-        await query.edit_message_text("📱 <b>3 - Servis (HeroSMS)</b>\nBo‘limni tanlang:", parse_mode="HTML", reply_markup=sms_tg_hero_sections_kb())
+        await query.edit_message_text(
+            f"{tg_emoji('phone', '📱')} <b>3 - Servis</b>",
+            parse_mode="HTML",
+            reply_markup=sms_sections_kb(HERO_TG_SECTIONS, "sms_tg3_sec", "sms_srv:tg"),
+        )
     elif data.startswith("sms_tg2_sec:"):
         sec_key = data.split(":", 1)[1]
         title, _ = SMSTC_TG_SECTIONS[sec_key]
-        await query.edit_message_text(f"📱 <b>2 - Servis — {title}</b>", parse_mode="HTML", reply_markup=sms_tg_smstc_items_kb(sec_key))
+        await query.edit_message_text(
+            f"<b>2 - Servis — {title}</b>",
+            parse_mode="HTML",
+            reply_markup=sms_section_items_kb(SMSTC_TG_SECTIONS, sec_key, "sms_tg2_buy", "sms_tg_srv:2", "smstc"),
+        )
     elif data.startswith("sms_tg3_sec:"):
         sec_key = data.split(":", 1)[1]
         title, _ = HERO_TG_SECTIONS[sec_key]
-        await query.edit_message_text(f"📱 <b>3 - Servis — {title}</b>", parse_mode="HTML", reply_markup=sms_tg_hero_items_kb(sec_key))
+        await query.edit_message_text(
+            f"<b>3 - Servis — {title}</b>",
+            parse_mode="HTML",
+            reply_markup=sms_section_items_kb(HERO_TG_SECTIONS, sec_key, "sms_tg3_buy", "sms_tg_srv:3", "hero"),
+        )
     elif data.startswith("sms_tg1_buy:"):
         code = data.split(":", 1)[1]
         item = next(x for x in VAK_TG_SERVICES if x["code"] == code)
@@ -1959,9 +1677,13 @@ async def handle_callbacks(update: Update, context: ContextTypes.DEFAULT_TYPE) -
             return
         set_balance(user_id, bal - price)
         with db:
-            db.execute("INSERT INTO sms_orders (user_id, service, country, activation_id, phone, charged_cost, status, created_at) VALUES (?, 'tg', ?, ?, ?, ?, 'WAIT', ?)", (user_id, code, act_id, phone, price, int(time.time())))
+            db.execute(
+                "INSERT INTO sms_orders (user_id, service, country, activation_id, phone, charged_cost, status, created_at) VALUES (?, 'tg', ?, ?, ?, ?, 'WAIT', ?)",
+                (user_id, code, act_id, phone, price, int(time.time())),
+            )
         await query.edit_message_text(
-            f"✅ <b>Nomer olindi!</b> <code>{phone}</code> (<b>{price:,} so‘m</b>)\n⚠️ <b>Eslatma:</b> Sizga kod yuborilgandan keyin nomerni bekor qilib bo‘lmaydi.",
+            f"{tg_emoji('ok', '✅')} <b>Nomer olindi!</b> <code>{phone}</code> (<b>{price:,} so‘m</b>)\n"
+            f"{tg_emoji('warn', '⚠️')} <b>Eslatma:</b> Sizga kod yuborilgandan keyin nomerni bekor qilib bo‘lmaydi.",
             parse_mode="HTML",
             reply_markup=sms_active_kb(act_id),
         )
@@ -1975,13 +1697,21 @@ async def handle_callbacks(update: Update, context: ContextTypes.DEFAULT_TYPE) -
             return
         act_id, phone, _, info = await smstc_get_number("tg", item["code"])
         if not act_id or not phone:
-            await query.edit_message_text(f"⚠️ Nomer olinmadi: <code>{info}</code>", parse_mode="HTML", reply_markup=sms_tg_smstc_items_kb(sec_key))
+            await query.edit_message_text(
+                f"⚠️ Nomer olinmadi: <code>{info}</code>",
+                parse_mode="HTML",
+                reply_markup=sms_section_items_kb(SMSTC_TG_SECTIONS, sec_key, "sms_tg2_buy", "sms_tg_srv:2", "smstc"),
+            )
             return
         set_balance(user_id, bal - price)
         with db:
-            db.execute("INSERT INTO sms_orders (user_id, service, country, activation_id, phone, charged_cost, status, created_at) VALUES (?, 'tg', ?, ?, ?, ?, 'WAIT', ?)", (user_id, item["code"], act_id, phone, price, int(time.time())))
+            db.execute(
+                "INSERT INTO sms_orders (user_id, service, country, activation_id, phone, charged_cost, status, created_at) VALUES (?, 'tg', ?, ?, ?, ?, 'WAIT', ?)",
+                (user_id, item["code"], act_id, phone, price, int(time.time())),
+            )
         await query.edit_message_text(
-            f"✅ <b>Nomer olindi!</b> <code>{phone}</code> (<b>{price:,} so‘m</b>)\n⚠️ <b>Eslatma:</b> Sizga kod yuborilgandan keyin nomerni bekor qilib bo‘lmaydi.",
+            f"{tg_emoji('ok', '✅')} <b>Nomer olindi!</b> <code>{phone}</code> (<b>{price:,} so‘m</b>)\n"
+            f"{tg_emoji('warn', '⚠️')} <b>Eslatma:</b> Sizga kod yuborilgandan keyin nomerni bekor qilib bo‘lmaydi.",
             parse_mode="HTML",
             reply_markup=sms_active_kb(act_id),
         )
@@ -1995,13 +1725,21 @@ async def handle_callbacks(update: Update, context: ContextTypes.DEFAULT_TYPE) -
             return
         act_id, phone, _, info = await hero_get_number("tg", item["code"])
         if not act_id or not phone:
-            await query.edit_message_text(f"⚠️ Nomer olinmadi: <code>{info}</code>", parse_mode="HTML", reply_markup=sms_tg_hero_items_kb(sec_key))
+            await query.edit_message_text(
+                f"⚠️ Nomer olinmadi: <code>{info}</code>",
+                parse_mode="HTML",
+                reply_markup=sms_section_items_kb(HERO_TG_SECTIONS, sec_key, "sms_tg3_buy", "sms_tg_srv:3", "hero"),
+            )
             return
         set_balance(user_id, bal - price)
         with db:
-            db.execute("INSERT INTO sms_orders (user_id, service, country, activation_id, phone, charged_cost, status, created_at) VALUES (?, 'tg', ?, ?, ?, ?, 'WAIT', ?)", (user_id, item["code"], act_id, phone, price, int(time.time())))
+            db.execute(
+                "INSERT INTO sms_orders (user_id, service, country, activation_id, phone, charged_cost, status, created_at) VALUES (?, 'tg', ?, ?, ?, ?, 'WAIT', ?)",
+                (user_id, item["code"], act_id, phone, price, int(time.time())),
+            )
         await query.edit_message_text(
-            f"✅ <b>Nomer olindi!</b> <code>{phone}</code> (<b>{price:,} so‘m</b>)\n⚠️ <b>Eslatma:</b> Sizga kod yuborilgandan keyin nomerni bekor qilib bo‘lmaydi.",
+            f"{tg_emoji('ok', '✅')} <b>Nomer olindi!</b> <code>{phone}</code> (<b>{price:,} so‘m</b>)\n"
+            f"{tg_emoji('warn', '⚠️')} <b>Eslatma:</b> Sizga kod yuborilgandan keyin nomerni bekor qilib bo‘lmaydi.",
             parse_mode="HTML",
             reply_markup=sms_active_kb(act_id),
         )
@@ -2021,9 +1759,13 @@ async def handle_callbacks(update: Update, context: ContextTypes.DEFAULT_TYPE) -
             return
         set_balance(user_id, bal - charged)
         with db:
-            db.execute("INSERT INTO sms_orders (user_id, service, country, activation_id, phone, charged_cost, status, created_at) VALUES (?, ?, ?, ?, ?, ?, 'WAIT', ?)", (user_id, srv, country, act_id, phone, charged, int(time.time())))
+            db.execute(
+                "INSERT INTO sms_orders (user_id, service, country, activation_id, phone, charged_cost, status, created_at) VALUES (?, ?, ?, ?, ?, ?, 'WAIT', ?)",
+                (user_id, srv, country, act_id, phone, charged, int(time.time())),
+            )
         await query.edit_message_text(
-            f"✅ <b>Nomer olindi!</b> <code>{phone}</code> (<b>{charged:,} so‘m</b>)\n⚠️ <b>Eslatma:</b> Sizga kod yuborilgandan keyin nomerni bekor qilib bo‘lmaydi.",
+            f"{tg_emoji('ok', '✅')} <b>Nomer olindi!</b> <code>{phone}</code> (<b>{charged:,} so‘m</b>)\n"
+            f"{tg_emoji('warn', '⚠️')} <b>Eslatma:</b> Sizga kod yuborilgandan keyin nomerni bekor qilib bo‘lmaydi.",
             parse_mode="HTML",
             reply_markup=sms_active_kb(act_id),
         )
@@ -2032,18 +1774,27 @@ async def handle_callbacks(update: Update, context: ContextTypes.DEFAULT_TYPE) -
         code = await dispatch_get_sms(act_id)
         if code:
             with db:
-                db.execute("UPDATE sms_orders SET status = 'RECEIVED', code = ? WHERE activation_id = ? AND user_id = ?", (code, act_id, user_id))
+                db.execute(
+                    "UPDATE sms_orders SET status = 'RECEIVED', code = ? WHERE activation_id = ? AND user_id = ?",
+                    (code, act_id, user_id),
+                )
             await query.edit_message_text(f"📩 Kod: <code>{code}</code>", parse_mode="HTML")
         else:
             await query.edit_message_text("⏳ Kod hali kelmadi.", reply_markup=sms_active_kb(act_id))
     elif data.startswith("sms_cancel:"):
         act_id = data.split(":", 1)[1]
         await dispatch_cancel(act_id)
-        row = db.execute("SELECT charged_cost, status FROM sms_orders WHERE activation_id = ? AND user_id = ?", (act_id, user_id)).fetchone()
+        row = db.execute(
+            "SELECT charged_cost, status FROM sms_orders WHERE activation_id = ? AND user_id = ?",
+            (act_id, user_id),
+        ).fetchone()
         if row and row[1] == "WAIT":
             set_balance(user_id, get_balance(user_id) + int(row[0] or 0))
             with db:
-                db.execute("UPDATE sms_orders SET status = 'CANCELLED' WHERE activation_id = ? AND user_id = ?", (act_id, user_id))
+                db.execute(
+                    "UPDATE sms_orders SET status = 'CANCELLED' WHERE activation_id = ? AND user_id = ?",
+                    (act_id, user_id),
+                )
         await query.edit_message_text("❌ Nomer bekor qilindi.")
     elif data.startswith("smm_plat:"):
         plat = data.split(":", 1)[1]
@@ -2088,7 +1839,11 @@ async def checkout_webhook(request: web.Request) -> web.Response:
     payment = payload.get("payment") if isinstance(payload.get("payment"), dict) else {}
     inv_ids = [
         str(c).strip()
-        for c in (payment.get("_id"), data_obj.get("id"), payment.get("id"), data_obj.get("uuid"), data_obj.get("invoice_id"), payload.get("invoice_id"), payload.get("order_id"))
+        for c in (
+            payment.get("_id"), data_obj.get("id"), payment.get("id"),
+            data_obj.get("uuid"), data_obj.get("invoice_id"),
+            payload.get("invoice_id"), payload.get("order_id"),
+        )
         if c is not None and str(c).strip()
     ]
     primary_ext = inv_ids[0] if inv_ids else None
