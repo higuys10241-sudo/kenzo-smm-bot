@@ -334,7 +334,7 @@ STARS_PREMIUM_CATALOG: dict[str, list[dict]] = {
     "gift": [
         {"id": "2072", "name": "💖 Gulli Yurakcha", "rub": 75.00, "uzs": 13_798, "unit": "each"},
         {"id": "1945", "name": "💝 Lentali yurak", "rub": 21.00, "uzs": 3_864, "unit": "each"},
-        {"id": "2073", "name": "🧸 Ayiqcha", "rub": 30.00, "unit": "each"},
+        {"id": "2073", "name": "🤍 Oq Rangli Ayiqcha", "rub": 75.00, "unit": "each"},
         {"id": "2074", "name": "🌹 Atirgul", "rub": 75.00, "unit": "each"},
         {"id": "2075", "name": "🎂 Tort", "rub": 75.00, "unit": "each"},
         {"id": "2076", "name": "💐 Guldasta", "rub": 75.00, "unit": "each"},
@@ -621,6 +621,7 @@ def clear_user_steps(context: ContextTypes.DEFAULT_TYPE) -> None:
         "smm_step", "pay_step", "admin_step", "smm_link", "smm_svc_id",
         "smm_svc_name", "smm_rate_1k", "pubg_step", "pubg_pack",
         "sp_step", "sp_svc_id", "sp_svc_name", "sp_unit", "sp_price", "sp_link",
+        "pending_order",
     ):
         context.user_data.pop(k, None)
 
@@ -666,6 +667,25 @@ def admin_menu_kb() -> InlineKeyboardMarkup:
         ],
         [InlineKeyboardButton("⬅️ Yopish", callback_data="close_menu")],
     ])
+
+
+def order_confirm_kb() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup([
+        [
+            InlineKeyboardButton("✅ Tasdiqlash", callback_data="ord_confirm"),
+            InlineKeyboardButton("❌ Bekor qilish", callback_data="ord_cancel"),
+        ]
+    ])
+
+
+def build_pending_order_text(order: dict) -> str:
+    return (
+        f"{tg_emoji('warn', '⚠️')} <b>Buyurtmani tasdiqlang</b>\n"
+        f"• Xizmat: <b>{order['name']}</b>\n"
+        f"• Havola / ID: <code>{order['target']}</code>\n"
+        f"• Miqdori: <b>{order['qty']}</b>\n"
+        f"• Summa: <b>{order['cost']:,} so‘m</b>"
+    )
 
 
 def design_menu_kb() -> InlineKeyboardMarkup:
@@ -1186,6 +1206,7 @@ async def dispatch_cancel(activation_id: str) -> None:
 
 async def fetch_provider_balances() -> list[str]:
     lines = []
+
     if SMM_API_KEY:
         try:
             async with aiohttp.ClientSession() as session:
@@ -1197,6 +1218,35 @@ async def fetch_provider_balances() -> list[str]:
             lines.append(f"• TopSMM: <code>{exc}</code>")
     else:
         lines.append("• TopSMM: <i>kalit yo‘q</i>")
+
+    if VAKSMS_API_KEY:
+        res = await vak_get("getBalance", {})
+        if "error" in res:
+            lines.append(f"• Vak-SMS: <code>{res['error']}</code>")
+        else:
+            bal = res.get("balance", res.get("bal", "N/A"))
+            lines.append(f"• Vak-SMS: <b>{bal}</b>")
+    else:
+        lines.append("• Vak-SMS: <i>kalit yo‘q</i>")
+
+    if SMSTC_API_KEY:
+        res = (await smstc_request({"action": "getBalance"})).strip()
+        if res.startswith("ACCESS_BALANCE:"):
+            lines.append(f"• SMS.TC: <b>{res.split(':', 1)[1].strip()}</b>")
+        else:
+            lines.append(f"• SMS.TC: <code>{res}</code>")
+    else:
+        lines.append("• SMS.TC: <i>kalit yo‘q</i>")
+
+    if HEROSMS_API_KEY:
+        res = (await hero_request({"action": "getBalance"})).strip()
+        if res.startswith("ACCESS_BALANCE:"):
+            lines.append(f"• HeroSMS: <b>{res.split(':', 1)[1].strip()}</b>")
+        else:
+            lines.append(f"• HeroSMS: <code>{res}</code>")
+    else:
+        lines.append("• HeroSMS: <i>kalit yo‘q</i>")
+
     return lines
 
 
@@ -1449,18 +1499,16 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
             await update.message.reply_text(f"{tg_emoji('warn', '⚠️')} To‘g‘ri Player ID yuboring.", parse_mode="HTML")
             return
         pack_name, price = PUBG_UC_PACKS[pack_key]
-        bal = get_balance(user.id)
-        if bal < price:
-            await update.message.reply_text(f"❌ Balans yetarli emas! Kerak: <b>{price:,} so‘m</b>", parse_mode="HTML")
-            return
-        set_balance(user.id, bal - price)
-        with db:
-            cur = db.execute(
-                "INSERT INTO pubg_orders (user_id, pack_key, pack_name, player_id, price, status, created_at) VALUES (?, ?, ?, ?, ?, 'PENDING', ?)",
-                (user.id, pack_key, pack_name, msg, price, int(time.time())),
-            )
-            oid = cur.lastrowid
-        await update.message.reply_text(format_smm_order_receipt(str(oid), pack_name, 1, price), parse_mode="HTML")
+        order = {
+            "kind": "pubg",
+            "pack_key": pack_key,
+            "name": pack_name,
+            "target": msg,
+            "qty": 1,
+            "cost": price,
+        }
+        context.user_data["pending_order"] = order
+        await update.message.reply_text(build_pending_order_text(order), parse_mode="HTML", reply_markup=order_confirm_kb())
         return
 
     if context.user_data.get("sp_step") == "link":
@@ -1480,23 +1528,16 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
         base_price = int(context.user_data.get("sp_price", 0))
         link = str(context.user_data.get("sp_link", ""))
         cost = base_price * qty if step == "qty_each" else max(1, math.ceil((base_price * qty) / 1000.0))
-        bal = get_balance(user.id)
-        if bal < cost:
-            await update.message.reply_text(f"❌ Balans yetarli emas! Kerak: <b>{cost:,} so‘m</b>", parse_mode="HTML")
-            return
-        res = await smm_create_order(svc_id, link, qty)
-        if "error" in res:
-            await update.message.reply_text(f"{tg_emoji('warn', '⚠️')} Xato: <code>{res['error']}</code>", parse_mode="HTML")
-            return
-        set_balance(user.id, bal - cost)
-        oid = str(res.get("order", "N/A"))
-        orders.setdefault(user.id, []).append(f"#{oid} | {svc_name} | {qty} | -{cost:,}")
-        with db:
-            db.execute(
-                "INSERT INTO smm_orders (user_id, external_order_id, service_name, quantity, cost, status, notified, created_at) VALUES (?, ?, ?, ?, ?, 'PENDING', 0, ?)",
-                (user.id, oid, svc_name, qty, cost, int(time.time())),
-            )
-        await update.message.reply_text(format_smm_order_receipt(oid, svc_name, qty, cost), parse_mode="HTML")
+        order = {
+            "kind": "sp",
+            "svc_id": svc_id,
+            "name": svc_name,
+            "target": link,
+            "qty": qty,
+            "cost": cost,
+        }
+        context.user_data["pending_order"] = order
+        await update.message.reply_text(build_pending_order_text(order), parse_mode="HTML", reply_markup=order_confirm_kb())
         return
 
     if context.user_data.get("smm_step") == "link":
@@ -1516,23 +1557,16 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
         link = str(context.user_data.get("smm_link", ""))
         context.user_data.pop("smm_step", None)
         cost = max(1, math.ceil((qty * rate_1k) / 1000.0))
-        bal = get_balance(user.id)
-        if bal < cost:
-            await update.message.reply_text(f"❌ Balans yetarli emas! Kerak: <b>{cost:,} so‘m</b>", parse_mode="HTML")
-            return
-        res = await smm_create_order(svc_id, link, qty)
-        if "error" in res:
-            await update.message.reply_text(f"{tg_emoji('warn', '⚠️')} Xato: <code>{res['error']}</code>", parse_mode="HTML")
-            return
-        set_balance(user.id, bal - cost)
-        oid = str(res.get("order", "N/A"))
-        orders.setdefault(user.id, []).append(f"#{oid} | {svc_name} | {qty} | -{cost:,}")
-        with db:
-            db.execute(
-                "INSERT INTO smm_orders (user_id, external_order_id, service_name, quantity, cost, status, notified, created_at) VALUES (?, ?, ?, ?, ?, 'PENDING', 0, ?)",
-                (user.id, oid, svc_name, qty, cost, int(time.time())),
-            )
-        await update.message.reply_text(format_smm_order_receipt(oid, svc_name, qty, cost), parse_mode="HTML")
+        order = {
+            "kind": "smm",
+            "svc_id": svc_id,
+            "name": svc_name,
+            "target": link,
+            "qty": qty,
+            "cost": cost,
+        }
+        context.user_data["pending_order"] = order
+        await update.message.reply_text(build_pending_order_text(order), parse_mode="HTML", reply_markup=order_confirm_kb())
         return
 
     if msg == "👑 Admin boshqaruvi" and is_admin(user.id):
@@ -1603,6 +1637,44 @@ async def handle_callbacks(update: Update, context: ContextTypes.DEFAULT_TYPE) -
     if data == "close_menu":
         clear_user_steps(context)
         await query.message.delete()
+    elif data == "ord_cancel":
+        context.user_data.pop("pending_order", None)
+        await query.edit_message_text("❌ Buyurtma bekor qilindi.")
+    elif data == "ord_confirm":
+        order = context.user_data.pop("pending_order", None)
+        if not order:
+            await query.edit_message_text("⚠️ Tasdiqlanadigan buyurtma topilmadi.")
+            return
+        cost = int(order["cost"])
+        bal = get_balance(user_id)
+        if bal < cost:
+            await query.edit_message_text(f"❌ Balans yetarli emas! Kerak: <b>{cost:,} so‘m</b>", parse_mode="HTML")
+            return
+
+        if order["kind"] == "pubg":
+            set_balance(user_id, bal - cost)
+            with db:
+                cur = db.execute(
+                    "INSERT INTO pubg_orders (user_id, pack_key, pack_name, player_id, price, status, created_at) VALUES (?, ?, ?, ?, ?, 'PENDING', ?)",
+                    (user_id, order["pack_key"], order["name"], order["target"], cost, int(time.time())),
+                )
+                oid = str(cur.lastrowid)
+            await query.edit_message_text(format_smm_order_receipt(oid, order["name"], 1, cost), parse_mode="HTML")
+            return
+
+        res = await smm_create_order(order["svc_id"], order["target"], int(order["qty"]))
+        if "error" in res:
+            await query.edit_message_text(f"{tg_emoji('warn', '⚠️')} Xato: <code>{res['error']}</code>", parse_mode="HTML")
+            return
+        set_balance(user_id, bal - cost)
+        oid = str(res.get("order", "N/A"))
+        orders.setdefault(user_id, []).append(f"#{oid} | {order['name']} | {order['qty']} | -{cost:,}")
+        with db:
+            db.execute(
+                "INSERT INTO smm_orders (user_id, external_order_id, service_name, quantity, cost, status, notified, created_at) VALUES (?, ?, ?, ?, ?, 'PENDING', 0, ?)",
+                (user_id, oid, order["name"], int(order["qty"]), cost, int(time.time())),
+            )
+        await query.edit_message_text(format_smm_order_receipt(oid, order["name"], int(order["qty"]), cost), parse_mode="HTML")
     elif data.startswith(("adm:", "des:")):
         if not is_admin(user_id):
             return
