@@ -97,7 +97,40 @@ SEED_USERS = [
     (8724863381, "@p1rnazarovv", "p1rnazarovv", 0),
     (8825309233, "@kralbayev", "kralbayev", 0),
 ]
-BASELINE_USER_IDS = [u[0] for u in SEED_USERS]
+
+# Avvalgi ro'yxatdagi 17–43-foydalanuvchilar (saqlanib qoladi)
+EXTRA_USERS = [
+    (8375049554, "@saidceo", "saidceo", 0),
+    (9003234843, "@Sotiladi", "Sotiladi", 0),
+    (5309239748, "@nazarov_0721", "nazarov_0721", 0),
+    (8904832646, "@tabletennis131", "tabletennis131", 0),
+    (8764802718, "@menejerbu", "menejerbu", 0),
+    (9212979393, "@sagdullayev_yt", "sagdullayev_yt", 0),
+    (8629199952, "@choriyev_0071", "choriyev_0071", 0),
+    (8388707931, "@SHOX_SKROMNIY", "SHOX_SKROMNIY", 0),
+    (6949853462, "@Bellezza_brand_admin", "Bellezza_brand_admin", 0),
+    (7934960888, "@xursandbek_008", "xursandbek_008", 0),
+    (6222693249, "@MRJALOL1233", "MRJALOL1233", 0),
+    (8723939034, "@rostchiuz", "rostchiuz", 0),
+    (8983411943, "@xc_ikrom", "xc_ikrom", 0),
+    (8627953446, "@Adisbek", "Adisbek", 0),
+    (8713801780, "@akhmadjonov_7181", "akhmadjonov_7181", 3),
+    (8888984794, "@Garant_uzbg", "Garant_uzbg", 0),
+    (8231044589, "@Qoryogdiyev", "Qoryogdiyev", 0),
+    (1091229546, "@Xayrullayevic_o1", "Xayrullayevic_o1", 0),
+    (8383954927, "@Bekzod_Yutuber", "Bekzod_Yutuber", 0),
+    (777000, "@Telegram", "Telegram", 0),
+    (6606638731, "@Hallaym_Founder", "Hallaym_Founder", 0),
+    (8366443289, "@Assqarbek", "Assqarbek", 0),
+    (8916982012, "@auzbyt", "auzbyt", 0),
+    (5879153045, "@NEKER_MC", "NEKER_MC", 0),
+    (7669756542, "@23", "23", 0),
+    (7984198271, "@Inq1lob", "Inq1lob", 0),
+    (5200660607, "@Bahtish2222", "Bahtish2222", 0),
+]
+
+ALL_KNOWN_USERS = SEED_USERS + EXTRA_USERS
+BASELINE_USER_IDS = [u[0] for u in ALL_KNOWN_USERS]
 
 
 def clean_url(raw: str, default: str) -> str:
@@ -204,7 +237,7 @@ VAK_TG_SERVICES = [
 ]
 VAK_TG_SECTIONS = chunk_10(VAK_TG_SERVICES, "sec")
 
-# 2 - Servis (SMS.TC) — UZB ham +35% ustama bilan
+# 2 - Servis (SMS.TC)
 SMSTC_TG_TOP10 = [
     {"code": "cm", "flag": "🇨🇲", "name": "Cameroon", "usd": 0.13, "count": "zaxira"},
     {"code": "id", "flag": "🇮🇩", "name": "Indonesia", "usd": 0.17, "count": "zaxira"},
@@ -251,7 +284,7 @@ SMSTC_TG_ALL = [
 ]
 SMSTC_TG_SECTIONS = {"top10": ("Top 10 arzon davlatlar", SMSTC_TG_TOP10), **chunk_10(SMSTC_TG_ALL, "sec")}
 
-# 3 - Servis (HeroSMS) — UZB 8,000 so'm, dona skrinshtotdan
+# 3 - Servis (HeroSMS)
 HERO_TG_TOP10 = [
     {"code": "cm", "flag": "🇨🇲", "name": "Cameroon", "price": 0.0195, "count": "16,847"},
     {"code": "za", "flag": "🇿🇦", "name": "South Africa", "price": 0.03, "count": "19,180"},
@@ -294,24 +327,7 @@ PUBG_UC_PACKS = {
 STARS_PREMIUM_CATALOG: dict[str, list[dict]] = {
     "gift": [
         {"id": "2072", "name": "💖 Gulli Yurakcha", "rub": 75.00, "unit": "each"},
-        {"id": "2073", "name": "🤍 Oq Rangli Ayiqcha", "rub": 75.00, "unit": "each"},
-        {"id": "2074", "name": "🧸 Qalpoqli Ayiqcha", "rub": 75.00, "unit": "each"},
-        {"id": "2075", "name": "🩷 Pushtirang Ayiqcha", "rub": 75.00, "unit": "each"},
-        {"id": "2076", "name": "🐻 Usta Ayiqcha", "rub": 75.00, "unit": "each"},
-        {"id": "2077", "name": "🍯 Asalchi Ayiqcha", "rub": 75.00, "unit": "each"},
-        {"id": "2078", "name": "🐰 Quyon Kiyimdagi Ayiqcha", "rub": 75.00, "unit": "each"},
-        {"id": "2079", "name": "🤡 Masqaraboz Ayiqcha", "rub": 75.00, "unit": "each"},
-        {"id": "2080", "name": "🎄 Yangi Yil Archasi", "rub": 75.00, "unit": "each"},
         {"id": "1945", "name": "💝 Lentali yurak", "rub": 21.00, "unit": "each"},
-        {"id": "1946", "name": "🧸 Ayiqcha", "rub": 21.00, "unit": "each"},
-        {"id": "1947", "name": "🎁 Sovg‘a", "rub": 34.00, "unit": "each"},
-        {"id": "1948", "name": "🌹 Atirgul", "rub": 34.00, "unit": "each"},
-        {"id": "1949", "name": "🎂 Tort", "rub": 67.00, "unit": "each"},
-        {"id": "1950", "name": "💐 Guldasta", "rub": 67.00, "unit": "each"},
-        {"id": "1951", "name": "🚀 Raketa", "rub": 68.00, "unit": "each"},
-        {"id": "1952", "name": "🏆 Kubok", "rub": 132.00, "unit": "each"},
-        {"id": "1953", "name": "💍 Uzuk", "rub": 132.00, "unit": "each"},
-        {"id": "1954", "name": "💎 Olmos", "rub": 132.00, "unit": "each"},
     ],
     "stars": [
         {"id": "1482", "name": "🌟 Yulduz (Post uchun)", "rub": 1759.8964, "unit": "1k"},
@@ -327,7 +343,7 @@ DEFAULT_SMM_PRESETS: dict[str, list[dict]] = {
     "telegram": [
         {"service": "1042", "name": "Obuna", "rate": 4717.36, "is_preset": True},
         {"service": "1365", "name": "Obuna (30 kun kafolat)", "rate": 5202.06, "is_preset": True},
-        {"service": "2142", "name": "Obuna (kafolat)", "rate": 23748.11, "is_preset": True},
+        {"service": "2142", "name": "Premium Obunachilar", "rate": 23748.11, "is_preset": True},
         {"service": "917", "name": "Reaksiya", "rate": 1399.69, "is_preset": True},
     ],
     "youtube": [
@@ -359,12 +375,6 @@ def init_db() -> sqlite3.Connection:
         )
         """
     )
-    cols = [r[1] for r in conn.execute("PRAGMA table_info(users)").fetchall()]
-    if "referrer_id" not in cols:
-        conn.execute("ALTER TABLE users ADD COLUMN referrer_id INTEGER DEFAULT 0")
-    if "ref_bonus_paid" not in cols:
-        conn.execute("ALTER TABLE users ADD COLUMN ref_bonus_paid INTEGER NOT NULL DEFAULT 0")
-
     conn.execute("CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
     conn.execute(
         """
@@ -378,6 +388,21 @@ def init_db() -> sqlite3.Connection:
             charged_cost INTEGER NOT NULL DEFAULT 0,
             status TEXT NOT NULL DEFAULT 'WAIT',
             code TEXT DEFAULT '',
+            created_at INTEGER NOT NULL
+        )
+        """
+    )
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS smm_orders (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id INTEGER NOT NULL,
+            external_order_id TEXT NOT NULL,
+            service_name TEXT NOT NULL,
+            quantity INTEGER NOT NULL,
+            cost INTEGER NOT NULL,
+            status TEXT NOT NULL DEFAULT 'PENDING',
+            notified INTEGER NOT NULL DEFAULT 0,
             created_at INTEGER NOT NULL
         )
         """
@@ -424,7 +449,7 @@ def init_db() -> sqlite3.Connection:
     now = int(time.time())
     if ADMIN_ID:
         conn.execute("INSERT OR IGNORE INTO admins (user_id, added_by, created_at) VALUES (?, ?, ?)", (ADMIN_ID, ADMIN_ID, now))
-    for uid, uname, fname, bal in SEED_USERS:
+    for uid, uname, fname, bal in ALL_KNOWN_USERS:
         conn.execute("INSERT OR IGNORE INTO users (user_id, username, first_name, last_seen) VALUES (?, ?, ?, ?)", (uid, uname, fname, now))
         conn.execute("INSERT OR IGNORE INTO balances (user_id, balance) VALUES (?, ?)", (uid, bal))
     conn.commit()
@@ -519,7 +544,7 @@ def get_users_stats_since_baseline() -> tuple[int, int, int]:
             BASELINE_USER_IDS,
         ).fetchone()[0]
     )
-    return len(BASELINE_USER_IDS), new_count, total_db
+    return len(SEED_USERS), new_count, total_db
 
 
 def render_users_page(page: int = 0) -> tuple[str, InlineKeyboardMarkup | None]:
@@ -532,6 +557,8 @@ def render_users_page(page: int = 0) -> tuple[str, InlineKeyboardMarkup | None]:
     combined = []
     for uid, uname, fname, _ in SEED_USERS:
         combined.append((uid, uname or f"@{fname}", get_balance(uid), True))
+    for uid, uname, fname, _ in EXTRA_USERS:
+        combined.append((uid, uname or f"@{fname}", get_balance(uid), False))
     for uid, uname, fname in new_rows:
         combined.append((int(uid), uname or f"@{fname}", get_balance(int(uid)), False))
 
@@ -541,7 +568,7 @@ def render_users_page(page: int = 0) -> tuple[str, InlineKeyboardMarkup | None]:
     chunk = combined[page * USERS_PAGE_SIZE : (page + 1) * USERS_PAGE_SIZE]
 
     lines = [
-        f"{tg_emoji('users', '👥')} <b>Foydalanuvchilar:</b> {total} (bazaviy: 16, yangi: {len(new_rows)}) | {page + 1}/{total_pages}"
+        f"{tg_emoji('users', '👥')} <b>Foydalanuvchilar:</b> {total} (bazaviy: {len(SEED_USERS)}, saqlangan: {len(EXTRA_USERS)}, yangi: {len(new_rows)}) | {page + 1}/{total_pages}"
     ]
     for idx, (uid, handle, bal, is_base) in enumerate(chunk, start=page * USERS_PAGE_SIZE + 1):
         tag = " [baza]" if is_base else ""
@@ -952,13 +979,7 @@ async def checkout_create_invoice(user_id: int, amount: int) -> tuple[str | None
                             payment.get("_url") or data_obj.get("url") or data_obj.get("pay_url")
                             or data.get("pay_url") or data.get("url")
                         )
-                        raw_via = payment.get("_pay_via") or data_obj.get("pay_via") or {}
-                        pay_via = {
-                            k: raw_via[k]
-                            for k in ("click", "payme", "paynet", "via_card")
-                            if isinstance(raw_via, dict) and isinstance(raw_via.get(k), str) and raw_via[k].startswith(("http://", "https://"))
-                        }
-                        return inv_id, str(pay_url) if pay_url else None, "OK", pay_via
+                        return inv_id, str(pay_url) if pay_url else None, "OK", {}
         except Exception as exc:
             logger.exception("Checkout create xatosi")
             return None, None, str(exc), {}
@@ -1068,7 +1089,6 @@ async def hero_request(params: dict) -> str:
             async with session.get(HEROSMS_API_URL, params={"api_key": HEROSMS_API_KEY, **params}, timeout=25) as resp:
                 return (await resp.text()).strip()
     except Exception as exc:
-        logger.exception("HeroSMS xatosi")
         return f"ERROR:{exc}"
 
 
@@ -1100,7 +1120,6 @@ async def smstc_request(params: dict) -> str:
             async with session.get(SMSTC_API_URL, params={"api_key": SMSTC_API_KEY, **params}, timeout=25) as resp:
                 return (await resp.text()).strip()
     except Exception as exc:
-        logger.exception("SMSTC xatosi")
         return f"ERROR:{exc}"
 
 
@@ -1162,24 +1181,6 @@ async def fetch_provider_balances() -> list[str]:
             lines.append(f"• TopSMM: <code>{exc}</code>")
     else:
         lines.append("• TopSMM: <i>kalit yo‘q</i>")
-
-    if VAKSMS_API_KEY:
-        res = await vak_get("getBalance", {})
-        lines.append(f"• 1 - Servis: <b>{res['balance']}</b>" if "balance" in res else f"• 1 - Servis: <code>{res}</code>")
-    else:
-        lines.append("• 1 - Servis: <i>kalit yo‘q</i>")
-
-    if SMSTC_API_KEY:
-        res = await smstc_request({"action": "getBalance"})
-        lines.append(f"• 2 - Servis: <b>{res.split(':', 1)[1]}</b>" if res.startswith("ACCESS_BALANCE:") else f"• 2 - Servis: <code>{res}</code>")
-    else:
-        lines.append("• 2 - Servis: <i>kalit yo‘q</i>")
-
-    if HEROSMS_API_KEY:
-        res = await hero_request({"action": "getBalance"})
-        lines.append(f"• 3 - Servis: <b>{res.split(':', 1)[1]}</b>" if res.startswith("ACCESS_BALANCE:") else f"• 3 - Servis: <code>{res}</code>")
-    else:
-        lines.append("• 3 - Servis: <i>kalit yo‘q</i>")
     return lines
 
 
@@ -1195,7 +1196,7 @@ async def smm_get_services() -> list[dict]:
                     services_cache = data
                     return data
     except Exception:
-        logger.exception("TopSMM services xatosi")
+        pass
     return services_cache
 
 
@@ -1227,6 +1228,61 @@ async def smm_create_order(service_id: str, link: str, quantity: int) -> dict:
                 return data if isinstance(data, dict) else {"error": "Noto‘g‘ri javob"}
     except Exception as exc:
         return {"error": str(exc)}
+
+
+async def smm_order_status(order_id: str) -> dict:
+    if not SMM_API_KEY:
+        return {}
+    try:
+        async with aiohttp.ClientSession() as session:
+            async with session.post(
+                SMM_API_URL,
+                data={"key": SMM_API_KEY, "action": "status", "order": order_id},
+                timeout=20,
+            ) as resp:
+                data = await resp.json(content_type=None)
+                return data if isinstance(data, dict) else {}
+    except Exception:
+        return {}
+
+
+async def poll_smm_orders_loop(bot) -> None:
+    while True:
+        try:
+            rows = db.execute(
+                "SELECT id, user_id, external_order_id, service_name, quantity, cost FROM smm_orders WHERE notified = 0"
+            ).fetchall()
+            for row_id, uid, ext_oid, svc_name, qty, cost in rows:
+                info = await smm_order_status(str(ext_oid))
+                status = str(info.get("status", "")).strip().lower()
+                if status in ("completed", "done", "finished", "partial"):
+                    with db:
+                        db.execute("UPDATE smm_orders SET status = ?, notified = 1 WHERE id = ?", (status.upper(), row_id))
+                    try:
+                        await bot.send_message(
+                            int(uid),
+                            f"{tg_emoji('ok', '✅')} <b>Buyurtma bajarildi</b>\n"
+                            f"• Buyurtma raqami: <code>#{ext_oid}</code>\n"
+                            f"• Xizmat: <b>{svc_name}</b>\n"
+                            f"• Miqdor: <b>{qty}</b>\n"
+                            f"• Summa: <b>{int(cost):,} so‘m</b>",
+                            parse_mode="HTML",
+                        )
+                    except Exception:
+                        pass
+        except Exception as exc:
+            logger.warning("SMM status poll xatosi: %s", exc)
+        await asyncio.sleep(45)
+
+
+def format_smm_order_receipt(oid: str, svc_name: str, qty: int, cost: int) -> str:
+    return (
+        f"{tg_emoji('ok', '✅')} <b>Buyurtma yuborildi!</b>\n"
+        f"• Buyurtma raqami: <code>#{oid}</code>\n"
+        f"• Miqdori: <b>{qty}</b>\n"
+        f"• Nomi: <b>{svc_name}</b>\n"
+        f"• Yechilgan summa: <b>{cost:,} so‘m</b>"
+    )
 
 
 async def send_welcome(target_msg, user) -> None:
@@ -1261,12 +1317,12 @@ async def admin_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if not is_admin(uid):
         return
     ensure_admin_balance(uid)
-    _, new_users, total_db = get_users_stats_since_baseline()
+    base_cnt, new_users, total_db = get_users_stats_since_baseline()
     await update.message.reply_text(
         f"{tg_emoji('crown', '👨‍💻')} <b>Admin panel (@kenzosmmbot)</b>\n"
         f"• Bosh admin: <b>{ADMIN_USERNAME}</b>\n"
         f"• Faol SMS server: <b>{get_active_sms_provider().upper()}</b>\n"
-        f"• Bazaviy userlar: <b>16</b> | Yangi: <b>{new_users}</b> | Jami: <b>{total_db}</b>",
+        f"• Bazaviy: <b>{base_cnt}</b> | Saqlangan: <b>{len(EXTRA_USERS)}</b> | Yangi: <b>{new_users}</b> | Jami: <b>{total_db}</b>",
         parse_mode="HTML",
         reply_markup=admin_menu_kb(),
     )
@@ -1388,20 +1444,7 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
                 (user.id, pack_key, pack_name, msg, price, int(time.time())),
             )
             oid = cur.lastrowid
-        await update.message.reply_text(f"{tg_emoji('ok', '✅')} PUBG UC #{oid} qabul qilindi ({pack_name}).", parse_mode="HTML")
-        if ADMIN_ID:
-            try:
-                await context.bot.send_message(
-                    ADMIN_ID,
-                    f"{tg_emoji('gamepad', '🎮')} PUBG UC #{oid} | User <code>{user.id}</code> | {pack_name} | ID <code>{msg}</code>",
-                    parse_mode="HTML",
-                    reply_markup=InlineKeyboardMarkup([[
-                        InlineKeyboardButton("✅ Tushirildi", callback_data=f"pubg_done:{oid}"),
-                        InlineKeyboardButton("❌ Bekor", callback_data=f"pubg_cancel:{oid}"),
-                    ]]),
-                )
-            except Exception:
-                pass
+        await update.message.reply_text(format_smm_order_receipt(str(oid), pack_name, 1, price), parse_mode="HTML")
         return
 
     if context.user_data.get("sp_step") == "link":
@@ -1430,9 +1473,14 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
             await update.message.reply_text(f"{tg_emoji('warn', '⚠️')} Xato: <code>{res['error']}</code>", parse_mode="HTML")
             return
         set_balance(user.id, bal - cost)
-        oid = res.get("order", "N/A")
+        oid = str(res.get("order", "N/A"))
         orders.setdefault(user.id, []).append(f"#{oid} | {svc_name} | {qty} | -{cost:,}")
-        await update.message.reply_text(f"{tg_emoji('ok', '✅')} Buyurtma #{oid} yuborildi! Yechildi: <b>{cost:,} so‘m</b>", parse_mode="HTML")
+        with db:
+            db.execute(
+                "INSERT INTO smm_orders (user_id, external_order_id, service_name, quantity, cost, status, notified, created_at) VALUES (?, ?, ?, ?, ?, 'PENDING', 0, ?)",
+                (user.id, oid, svc_name, qty, cost, int(time.time())),
+            )
+        await update.message.reply_text(format_smm_order_receipt(oid, svc_name, qty, cost), parse_mode="HTML")
         return
 
     if context.user_data.get("smm_step") == "link":
@@ -1461,9 +1509,14 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
             await update.message.reply_text(f"{tg_emoji('warn', '⚠️')} Xato: <code>{res['error']}</code>", parse_mode="HTML")
             return
         set_balance(user.id, bal - cost)
-        oid = res.get("order", "N/A")
+        oid = str(res.get("order", "N/A"))
         orders.setdefault(user.id, []).append(f"#{oid} | {svc_name} | {qty} | -{cost:,}")
-        await update.message.reply_text(f"{tg_emoji('ok', '✅')} Buyurtma #{oid} yuborildi! Yechildi: <b>{cost:,} so‘m</b>", parse_mode="HTML")
+        with db:
+            db.execute(
+                "INSERT INTO smm_orders (user_id, external_order_id, service_name, quantity, cost, status, notified, created_at) VALUES (?, ?, ?, ?, ?, 'PENDING', 0, ?)",
+                (user.id, oid, svc_name, qty, cost, int(time.time())),
+            )
+        await update.message.reply_text(format_smm_order_receipt(oid, svc_name, qty, cost), parse_mode="HTML")
         return
 
     if msg == "👑 Admin boshqaruvi" and is_admin(user.id):
@@ -1563,11 +1616,11 @@ async def handle_callbacks(update: Update, context: ContextTypes.DEFAULT_TYPE) -
             context.user_data["admin_step"] = "broadcast"
             await query.edit_message_text("📢 Xabar matnini yuboring:")
         elif data == "adm:stats":
-            _, new_users, total_db = get_users_stats_since_baseline()
+            base_cnt, new_users, total_db = get_users_stats_since_baseline()
             paid_cnt = db.execute("SELECT COUNT(*) FROM payments WHERE status = 'PAID'").fetchone()[0]
             sms_cnt = db.execute("SELECT COUNT(*) FROM sms_orders").fetchone()[0]
             await query.edit_message_text(
-                f"📊 Bazaviy: <b>16</b> | Yangi: <b>{new_users}</b> | Jami: <b>{total_db}</b>\nTo‘lovlar: <b>{paid_cnt}</b> | SMS: <b>{sms_cnt}</b>",
+                f"📊 Bazaviy: <b>{base_cnt}</b> | Saqlangan: <b>{len(EXTRA_USERS)}</b> | Yangi: <b>{new_users}</b> | Jami: <b>{total_db}</b>\nTo‘lovlar: <b>{paid_cnt}</b> | SMS: <b>{sms_cnt}</b>",
                 parse_mode="HTML",
             )
         elif data == "adm:balances":
@@ -1600,19 +1653,6 @@ async def handle_callbacks(update: Update, context: ContextTypes.DEFAULT_TYPE) -
         context.user_data["pubg_pack"] = key
         context.user_data["pubg_step"] = "player_id"
         await query.edit_message_text(f"🎮 <b>{name}</b> — <b>{price:,} so‘m</b>\nPlayer ID yuboring:", parse_mode="HTML")
-    elif data.startswith("pubg_done:") and is_admin(user_id):
-        oid = int(data.split(":", 1)[1])
-        with db:
-            db.execute("UPDATE pubg_orders SET status = 'DONE' WHERE id = ?", (oid,))
-        await query.edit_message_text(f"✅ PUBG #{oid} bajarildi.")
-    elif data.startswith("pubg_cancel:") and is_admin(user_id):
-        oid = int(data.split(":", 1)[1])
-        row = db.execute("SELECT user_id, price, status FROM pubg_orders WHERE id = ?", (oid,)).fetchone()
-        if row and row[2] == "PENDING":
-            set_balance(row[0], get_balance(row[0]) + int(row[1]))
-            with db:
-                db.execute("UPDATE pubg_orders SET status = 'CANCELLED' WHERE id = ?", (oid,))
-        await query.edit_message_text(f"❌ PUBG #{oid} bekor qilindi.")
     elif data == "sp_back":
         await query.edit_message_text("⭐️ Bo‘limni tanlang:", reply_markup=sp_main_kb())
     elif data.startswith("sp_cat:"):
@@ -1676,11 +1716,6 @@ async def handle_callbacks(update: Update, context: ContextTypes.DEFAULT_TYPE) -
             await query.edit_message_text(f"⚠️ Nomer olinmadi: <code>{info}</code>", parse_mode="HTML", reply_markup=sms_tg_vak_kb())
             return
         set_balance(user_id, bal - price)
-        with db:
-            db.execute(
-                "INSERT INTO sms_orders (user_id, service, country, activation_id, phone, charged_cost, status, created_at) VALUES (?, 'tg', ?, ?, ?, ?, 'WAIT', ?)",
-                (user_id, code, act_id, phone, price, int(time.time())),
-            )
         await query.edit_message_text(
             f"{tg_emoji('ok', '✅')} <b>Nomer olindi!</b> <code>{phone}</code> (<b>{price:,} so‘m</b>)\n"
             f"{tg_emoji('warn', '⚠️')} <b>Eslatma:</b> Sizga kod yuborilgandan keyin nomerni bekor qilib bo‘lmaydi.",
@@ -1697,18 +1732,9 @@ async def handle_callbacks(update: Update, context: ContextTypes.DEFAULT_TYPE) -
             return
         act_id, phone, _, info = await smstc_get_number("tg", item["code"])
         if not act_id or not phone:
-            await query.edit_message_text(
-                f"⚠️ Nomer olinmadi: <code>{info}</code>",
-                parse_mode="HTML",
-                reply_markup=sms_section_items_kb(SMSTC_TG_SECTIONS, sec_key, "sms_tg2_buy", "sms_tg_srv:2", "smstc"),
-            )
+            await query.edit_message_text(f"⚠️ Nomer olinmadi: <code>{info}</code>", parse_mode="HTML")
             return
         set_balance(user_id, bal - price)
-        with db:
-            db.execute(
-                "INSERT INTO sms_orders (user_id, service, country, activation_id, phone, charged_cost, status, created_at) VALUES (?, 'tg', ?, ?, ?, ?, 'WAIT', ?)",
-                (user_id, item["code"], act_id, phone, price, int(time.time())),
-            )
         await query.edit_message_text(
             f"{tg_emoji('ok', '✅')} <b>Nomer olindi!</b> <code>{phone}</code> (<b>{price:,} so‘m</b>)\n"
             f"{tg_emoji('warn', '⚠️')} <b>Eslatma:</b> Sizga kod yuborilgandan keyin nomerni bekor qilib bo‘lmaydi.",
@@ -1725,18 +1751,9 @@ async def handle_callbacks(update: Update, context: ContextTypes.DEFAULT_TYPE) -
             return
         act_id, phone, _, info = await hero_get_number("tg", item["code"])
         if not act_id or not phone:
-            await query.edit_message_text(
-                f"⚠️ Nomer olinmadi: <code>{info}</code>",
-                parse_mode="HTML",
-                reply_markup=sms_section_items_kb(HERO_TG_SECTIONS, sec_key, "sms_tg3_buy", "sms_tg_srv:3", "hero"),
-            )
+            await query.edit_message_text(f"⚠️ Nomer olinmadi: <code>{info}</code>", parse_mode="HTML")
             return
         set_balance(user_id, bal - price)
-        with db:
-            db.execute(
-                "INSERT INTO sms_orders (user_id, service, country, activation_id, phone, charged_cost, status, created_at) VALUES (?, 'tg', ?, ?, ?, ?, 'WAIT', ?)",
-                (user_id, item["code"], act_id, phone, price, int(time.time())),
-            )
         await query.edit_message_text(
             f"{tg_emoji('ok', '✅')} <b>Nomer olindi!</b> <code>{phone}</code> (<b>{price:,} so‘m</b>)\n"
             f"{tg_emoji('warn', '⚠️')} <b>Eslatma:</b> Sizga kod yuborilgandan keyin nomerni bekor qilib bo‘lmaydi.",
@@ -1758,11 +1775,6 @@ async def handle_callbacks(update: Update, context: ContextTypes.DEFAULT_TYPE) -
             await query.edit_message_text(f"❌ Balans yetarli emas! Kerak: <b>{charged:,} so‘m</b>", parse_mode="HTML")
             return
         set_balance(user_id, bal - charged)
-        with db:
-            db.execute(
-                "INSERT INTO sms_orders (user_id, service, country, activation_id, phone, charged_cost, status, created_at) VALUES (?, ?, ?, ?, ?, ?, 'WAIT', ?)",
-                (user_id, srv, country, act_id, phone, charged, int(time.time())),
-            )
         await query.edit_message_text(
             f"{tg_emoji('ok', '✅')} <b>Nomer olindi!</b> <code>{phone}</code> (<b>{charged:,} so‘m</b>)\n"
             f"{tg_emoji('warn', '⚠️')} <b>Eslatma:</b> Sizga kod yuborilgandan keyin nomerni bekor qilib bo‘lmaydi.",
@@ -1773,28 +1785,12 @@ async def handle_callbacks(update: Update, context: ContextTypes.DEFAULT_TYPE) -
         act_id = data.split(":", 1)[1]
         code = await dispatch_get_sms(act_id)
         if code:
-            with db:
-                db.execute(
-                    "UPDATE sms_orders SET status = 'RECEIVED', code = ? WHERE activation_id = ? AND user_id = ?",
-                    (code, act_id, user_id),
-                )
             await query.edit_message_text(f"📩 Kod: <code>{code}</code>", parse_mode="HTML")
         else:
             await query.edit_message_text("⏳ Kod hali kelmadi.", reply_markup=sms_active_kb(act_id))
     elif data.startswith("sms_cancel:"):
         act_id = data.split(":", 1)[1]
         await dispatch_cancel(act_id)
-        row = db.execute(
-            "SELECT charged_cost, status FROM sms_orders WHERE activation_id = ? AND user_id = ?",
-            (act_id, user_id),
-        ).fetchone()
-        if row and row[1] == "WAIT":
-            set_balance(user_id, get_balance(user_id) + int(row[0] or 0))
-            with db:
-                db.execute(
-                    "UPDATE sms_orders SET status = 'CANCELLED' WHERE activation_id = ? AND user_id = ?",
-                    (act_id, user_id),
-                )
         await query.edit_message_text("❌ Nomer bekor qilindi.")
     elif data.startswith("smm_plat:"):
         plat = data.split(":", 1)[1]
@@ -1877,11 +1873,13 @@ async def run_all() -> None:
 
     await tg_app.initialize()
     await tg_app.start()
+    poll_task = asyncio.create_task(poll_smm_orders_loop(tg_app.bot))
     await tg_app.updater.start_polling(drop_pending_updates=True)
     try:
         while True:
             await asyncio.sleep(3600)
     finally:
+        poll_task.cancel()
         await tg_app.updater.stop()
         await tg_app.stop()
         await tg_app.shutdown()
