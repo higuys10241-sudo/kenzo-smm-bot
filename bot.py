@@ -155,6 +155,12 @@ def rub_to_uzs_final(rub: float) -> int:
     return math.ceil(rub * RUB_TO_UZS * SP_MARKUP)
 
 
+def sp_item_price(item: dict) -> int:
+    if item.get("uzs"):
+        return int(item["uzs"])
+    return rub_to_uzs_final(float(item["rub"]))
+
+
 def usd_to_uzs_final(usd: float) -> int:
     return math.ceil(usd * USD_TO_UZS * SMS_TG_MARKUP)
 
@@ -326,8 +332,17 @@ PUBG_UC_PACKS = {
 
 STARS_PREMIUM_CATALOG: dict[str, list[dict]] = {
     "gift": [
-        {"id": "2072", "name": "💖 Gulli Yurakcha", "rub": 75.00, "unit": "each"},
-        {"id": "1945", "name": "💝 Lentali yurak", "rub": 21.00, "unit": "each"},
+        {"id": "2072", "name": "💖 Gulli Yurakcha", "rub": 75.00, "uzs": 13_798, "unit": "each"},
+        {"id": "1945", "name": "💝 Lentali yurak", "rub": 21.00, "uzs": 3_864, "unit": "each"},
+        {"id": "2073", "name": "🧸 Ayiqcha", "rub": 30.00, "unit": "each"},
+        {"id": "2074", "name": "🌹 Atirgul", "rub": 75.00, "unit": "each"},
+        {"id": "2075", "name": "🎂 Tort", "rub": 75.00, "unit": "each"},
+        {"id": "2076", "name": "💐 Guldasta", "rub": 75.00, "unit": "each"},
+        {"id": "2077", "name": "🚀 Raketa", "rub": 75.00, "unit": "each"},
+        {"id": "2078", "name": "🍾 Sampan", "rub": 75.00, "unit": "each"},
+        {"id": "2079", "name": "🏆 Kubok", "rub": 150.00, "unit": "each"},
+        {"id": "2080", "name": "💍 Uzuk", "rub": 150.00, "unit": "each"},
+        {"id": "2081", "name": "💎 Olmos", "rub": 150.00, "unit": "each"},
     ],
     "stars": [
         {"id": "1482", "name": "🌟 Yulduz (Post uchun)", "rub": 1759.8964, "unit": "1k"},
@@ -793,7 +808,7 @@ def sp_main_kb() -> InlineKeyboardMarkup:
 def sp_items_kb(cat: str) -> InlineKeyboardMarkup:
     rows = []
     for item in STARS_PREMIUM_CATALOG.get(cat, []):
-        price = rub_to_uzs_final(item["rub"])
+        price = sp_item_price(item)
         suffix = "/1k" if item["unit"] == "1k" else ""
         rows.append([
             InlineKeyboardButton(
@@ -1176,7 +1191,8 @@ async def fetch_provider_balances() -> list[str]:
             async with aiohttp.ClientSession() as session:
                 async with session.post(SMM_API_URL, data={"key": SMM_API_KEY, "action": "balance"}, timeout=15) as resp:
                     data = json.loads((await resp.text()).strip() or "{}")
-                    lines.append(f"• TopSMM: <b>{data.get('balance')} {data.get('currency', '')}</b>".strip())
+                    curr = str(data.get("currency") or "RUB").strip()
+                    lines.append(f"• TopSMM: <b>{data.get('balance')} {curr}</b>".strip())
         except Exception as exc:
             lines.append(f"• TopSMM: <code>{exc}</code>")
     else:
@@ -1665,7 +1681,7 @@ async def handle_callbacks(update: Update, context: ContextTypes.DEFAULT_TYPE) -
             "sp_svc_id": item["id"],
             "sp_svc_name": item["name"],
             "sp_unit": item["unit"],
-            "sp_price": rub_to_uzs_final(item["rub"]),
+            "sp_price": sp_item_price(item),
             "sp_step": "link",
         })
         await query.edit_message_text(f"{item['name']}\n<code>@username</code> yoki havola yuboring:", parse_mode="HTML")
